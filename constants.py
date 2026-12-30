@@ -48,20 +48,12 @@ GRASS, PATH, TREE, BUSH = 0, 1, 2, 3
 
 # ── Colours ───────────────────────────────────────────────────────────────────
 C_GRASS        = (75, 155, 65);  C_GRASS_D      = (60, 135, 50)
-C_BG           = (30, 30, 30)
+C_BG           = (26, 32, 40)
 C_PLAYER       = (80, 160, 255); C_PLAYER_DODGE = (180, 220, 255)
 C_EYE          = (220, 240, 255); C_SHADOW      = (15, 25, 15)
 C_SWORD        = (210, 210, 230); C_SHIELD       = (190, 150, 60)
 C_MELEE        = (220, 80, 80);   C_RANGED       = (180, 80, 210)
 C_ARROW        = (190, 150, 80)
-
-# ── Tree palette (used by map_gen and forest) ─────────────────────────────────
-TREE_PALETTE = [
-    ((100, 65, 30), (45, 130, 40),  (30, 100, 25)),
-    ((90,  55, 25), (55, 145, 35),  (35, 110, 20)),
-    ((110, 70, 35), (35, 110, 50),  (20,  85, 35)),
-    ((95,  60, 28), (80, 130, 30),  (60, 100, 15)),
-]
 
 # ── Save data ─────────────────────────────────────────────────────────────────
 DEFAULT_SAVE = {
@@ -69,6 +61,8 @@ DEFAULT_SAVE = {
     "off_hand":           None,
     "inventory_weapons":  ["sword"],
     "inventory_shields":  [],
+    "armor":              {"head": None, "body": None, "cloak": None},
+    "inventory_armor":    [],
     "highest_floor":      0,
     "items":              ["health_potion"],
     "item_charges":       {"health_potion": 3},

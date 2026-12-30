@@ -1,0 +1,228 @@
+# equip_menu.py - Equipment screen [Tab]: inventory, armor slots and the player in view.
+import math
+
+import pygame
+
+import graphics
+import sound
+from armor import ARMOR, SLOTS, toggle_armor, worn
+from constants import SCREEN_H, SCREEN_W
+from items import ITEMS
+from weapons import SHIELDS, WEAPONS, combo_length
+
+LEFT_W, PAD, ROW_H, VISIBLE, LIST_Y = 270, 14, 28, 11, 40
+C_PANEL, C_BORDER, C_SLOT, C_SELECT = (26, 22, 17), (55, 48, 36), (35, 30, 22), (56, 48, 32)
+C_TEXT, C_DIM, C_GOLD = (220, 210, 185), (140, 128, 104), (220, 185, 80)
+C_GOOD, C_BAD = (150, 205, 130), (214, 112, 92)
+C_ARMOR = (170, 150, 220)
+CATEGORY_COLOR = {"Weapon": (200, 156, 90), "Shield": (110, 160, 210), "Active": C_GOOD,
+                  "Passive": (180, 130, 200), "Accessory": C_GOLD,
+                  **{name: C_ARMOR for name in SLOTS.values()}}
+
+NUMBER_KEYS = {pygame.K_1: 0, pygame.K_KP1: 0, pygame.K_2: 1, pygame.K_KP2: 1, pygame.K_3: 2, pygame.K_KP3: 2,
+               pygame.K_4: 3, pygame.K_KP4: 3, pygame.K_5: 4, pygame.K_KP5: 4}
+
+
+def wrap(font, text, width):
+    """Break text on words so it fits the width."""
+    lines, line = [], ""
+    for word in text.split():
+        test = f"{line} {word}".strip()
+        if line and font.size(test)[0] > width:
+            lines.append(line)
+            line = word
+        else:
+            line = test
+    return lines + [line] if line else lines
+
+
+class EquipMenu:
+    """Mixin for BaseLevel: everything behind the Tab key."""
+
+    # ── Data ─────────────────────────────────────────────────────────────────
+    def _inv_items(self):
+        """Flat list of everything the player owns."""
+        save = self.save
+        rows  = [("Weapon", k, WEAPONS.get(k, {})) for k in save.get("inventory_weapons", ["sword"])]
+        rows += [("Shield", k, SHIELDS.get(k, {})) for k in save.get("inventory_shields", [])]
+        rows += [(SLOTS[a["slot"]], k, a) for k, a in ARMOR.items() if k in save.get("inventory_armor", [])]
+        rows += [(ITEMS[k]["type"].title(), k, ITEMS[k]) for k in save.get("items", []) if k in ITEMS]
+        return [{"cat": cat, "key": key, "data": data} for cat, key, data in rows]
+
+    def _is_equipped(self, entry):
+        key, cat = entry["key"], entry["cat"]
+        if key in ARMOR:
+            return (self.save.get("armor") or {}).get(ARMOR[key]["slot"]) == key
+        if cat == "Active":
+            return key in (self.save.get("hotbar") or [])
+        slot = {"Weapon": "main_hand", "Shield": "off_hand", "Accessory": "accessory"}.get(cat)
+        return slot is not None and self.save.get(slot) == key
+
+    def _set_hotbar(self, index, key):
+        hotbar = (list(self.save.get("hotbar") or []) + [None] * 5)[:5]
+        hotbar[index] = key
+        self.save["hotbar"] = hotbar
+
+    def _toggle_entry(self, entry):
+        """Equip an entry, or remove it when it is already equipped."""
+        save, key, cat = self.save, entry["key"], entry["cat"]
+        equipped = self._is_equipped(entry)
+        if key in ARMOR:
+            toggle_armor(save, key)
+            graphics.set_outfit(save["armor"])
+        elif cat == "Weapon":
+            save["main_hand"] = key                     # there is always a weapon in hand
+        elif cat == "Shield":
+            save["off_hand"] = None if equipped else key
+        elif cat == "Accessory":
+            save["accessory"] = None if equipped else key
+        elif cat == "Active":
+            hotbar = (list(save.get("hotbar") or []) + [None] * 5)[:5]
+            if equipped:
+                self._set_hotbar(hotbar.index(key), None)
+            elif None in hotbar:
+                self._set_hotbar(hotbar.index(None), key)
+            else:
+                return
+        else:
+            return
+        sound.play("level_up")
+
+    # ── Input ────────────────────────────────────────────────────────────────
+    def _handle_equip_events(self, events):
+        for e in events:
+            items = self._inv_items()
+            if not items:
+                return
+            self.inv_cursor = max(0, min(self.inv_cursor, len(items) - 1))
+            entry = items[self.inv_cursor]
+            if e.type == pygame.MOUSEWHEEL:
+                self._move_cursor(-e.y, len(items))
+            elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and e.pos[0] > LEFT_W:
+                row = (e.pos[1] - LIST_Y) // ROW_H
+                if 0 <= row < VISIBLE and self.inv_scroll + row < len(items):
+                    self.inv_cursor = self.inv_scroll + row
+                    self._toggle_entry(items[self.inv_cursor])
+            elif e.type == pygame.KEYDOWN:
+                if e.key == pygame.K_UP:
+                    self._move_cursor(-1, len(items))
+                elif e.key == pygame.K_DOWN:
+                    self._move_cursor(1, len(items))
+                elif e.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_e):
+                    self._toggle_entry(entry)
+                elif e.key in (pygame.K_0, pygame.K_KP0) and self._is_equipped(entry):
+                    self._toggle_entry(entry)
+                elif e.key in NUMBER_KEYS and entry["cat"] == "Active":
+                    self._set_hotbar(NUMBER_KEYS[e.key], entry["key"])
+                    sound.play("level_up")
+
+    def _move_cursor(self, step, count):
+        self.inv_cursor = max(0, min(count - 1, self.inv_cursor + step))
+        self.inv_scroll = max(self.inv_cursor - VISIBLE + 1, min(self.inv_scroll, self.inv_cursor))
+
+    # ── Drawing ──────────────────────────────────────────────────────────────
+    def _menu_text(self, text, x, y, color=C_TEXT, font=None, right=False):
+        img = (font or self.font_s).render(text, True, color)
+        self.screen.blit(img, (x - img.get_width() if right else x, y))
+
+    def _draw_equip_menu(self):
+        overlay = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
+        overlay.fill((8, 6, 4, 225))
+        self.screen.blit(overlay, (0, 0))
+        items = self._inv_items()
+        self._move_cursor(0, max(1, len(items)))
+        self._draw_character_panel()
+        self._draw_inventory(items)
+        if items:
+            self._draw_entry_details(items[self.inv_cursor])
+        self._menu_text("Enter/click: equip or remove   1-5: hotbar   Tab: close",
+                        LEFT_W + PAD + 6, SCREEN_H - 26, C_DIM)
+
+    def _draw_character_panel(self):
+        s, save = self.screen, self.save
+        pygame.draw.rect(s, C_PANEL, (0, 0, LEFT_W, SCREEN_H))
+        pygame.draw.line(s, C_BORDER, (LEFT_W, 0), (LEFT_W, SCREEN_H))
+        self._menu_text("CHARACTER", PAD, PAD, C_GOLD)
+
+        # The player himself, slowly looking around
+        t     = pygame.time.get_ticks()
+        angle = math.pi / 2 + math.sin(t * 0.0007) * 1.3
+        pygame.draw.ellipse(s, (16, 13, 10), (LEFT_W // 2 - 52, 176, 104, 40))
+        img = graphics.frame("player", "idle", t // 230, math.cos(angle), math.sin(angle))
+        s.blit(pygame.transform.scale(img, (288, 288)), (LEFT_W // 2 - 144, 10))
+        graphics.preload_step()                         # spread loading a new outfit over frames
+
+        def name(source, key): return source.get(key, {}).get("name", key) if key else None
+        armor = save.get("armor") or {}
+        slots = [(label, name(ARMOR, armor.get(slot))) for slot, label in SLOTS.items()]
+        slots += [("Main", name(WEAPONS, save.get("main_hand", "sword"))),
+                  ("Off", name(SHIELDS, save.get("off_hand"))),
+                  ("Charm", name(ITEMS, save.get("accessory")))]
+        for i, (label, value) in enumerate(slots):
+            y = 236 + i * 34 + (8 if i >= len(SLOTS) else 0)
+            box = (PAD, y, LEFT_W - PAD * 2, 29)
+            pygame.draw.rect(s, C_SLOT, box, border_radius=4)
+            pygame.draw.rect(s, C_BORDER, box, 1, border_radius=4)
+            self._menu_text(label, PAD + 8, y + 6, C_DIM)
+            self._menu_text(value or "-", PAD + 66, y + 6, C_GOLD if value else C_DIM)
+
+        y = 460
+        for piece in worn(save):
+            for text, color in ((piece["effect"], C_GOOD), (piece["drawback"], C_BAD)):
+                for line in wrap(self.font_s, text, LEFT_W - PAD * 2):
+                    self._menu_text(line, PAD, y, color)
+                    y += 17
+
+    def _draw_inventory(self, items):
+        s, x, right = self.screen, LEFT_W + PAD + 6, SCREEN_W - PAD
+        self._menu_text("INVENTORY", x, PAD, C_GOLD)
+        if len(items) > VISIBLE:
+            self._menu_text(f"{self.inv_cursor + 1}/{len(items)}", right - 6, PAD, C_DIM, right=True)
+        for i, entry in enumerate(items[self.inv_scroll:self.inv_scroll + VISIBLE]):
+            y        = LIST_Y + i * ROW_H
+            selected = i + self.inv_scroll == self.inv_cursor
+            equipped = self._is_equipped(entry)
+            if selected:
+                pygame.draw.rect(s, C_SELECT, (x - 6, y, right - x + 6, ROW_H - 2), border_radius=3)
+                pygame.draw.rect(s, C_GOLD, (x - 6, y, 2, ROW_H - 2))
+            if equipped:
+                pygame.draw.circle(s, C_GOLD, (x + 6, y + 13), 4)
+            self._menu_text(entry["data"].get("name", entry["key"]), x + 18, y + 5,
+                            C_TEXT if selected or equipped else C_DIM)
+            label = entry["cat"]
+            if label == "Active" and equipped:
+                label = f"[{self.save['hotbar'].index(entry['key']) + 1}] {label}"
+            self._menu_text(label, right - 6, y + 5, CATEGORY_COLOR.get(entry["cat"], C_DIM), right=True)
+
+    def _entry_lines(self, entry):
+        """(text, color) lines describing an entry."""
+        key, cat, d = entry["key"], entry["cat"], entry["data"]
+        if key in ARMOR:
+            return [(d["effect"], C_GOOD), (d["drawback"], C_BAD), ("", C_DIM), (d["lore"], C_DIM)]
+        if cat == "Weapon":
+            lines = [f"Damage {d['damage']:.0f}, reach {d['reach']}, combo {combo_length(d)} hits",
+                     f"Stamina per hit {d['stamina_cost']}"]
+            if d.get("can_block"):
+                lines.append(f"Block {d['block_stamina']:.0f} stamina, parry {d['parry_window']} frames")
+            return [(line, C_TEXT) for line in lines]
+        if cat == "Shield":
+            return [(f"Block {d['stamina_cost']:.0f} stamina, parry {d['parry_window']} frames", C_TEXT)]
+        lines = [(line, C_DIM) for line in d.get("description", "").split("\n")
+                 if "[Q" not in line and "charges" not in line]
+        if cat == "Active":
+            charges = self.save.get("item_charges", {}).get(key, d.get("charges", 1))
+            lines.insert(0, (f"Charges {charges}", C_TEXT))
+        return lines
+
+    def _draw_entry_details(self, entry):
+        x, right = LEFT_W + PAD + 6, SCREEN_W - PAD
+        y = LIST_Y + VISIBLE * ROW_H + 8
+        pygame.draw.line(self.screen, C_BORDER, (x - 6, y), (right, y))
+        self._menu_text(entry["data"].get("name", entry["key"]), x, y + 12, C_GOLD, self.font_m)
+        y += 44
+        for text, color in self._entry_lines(entry):
+            if not text:
+                y += 6
+            for line in wrap(self.font_s, text, right - x):
+                self._menu_text(line, x, y, color)
+                y += 19

@@ -1,0 +1,173 @@
+# character.py - The stranger and everything he can wear.
+# Every piece is its own layer with the same pose, so every combination fits.
+#
+# New piece:  1) write a function that returns shapes  2) add it to PIECES
+#             3) give it a name and effect in armor.py  4) run: python art_render.py player
+# Units: x = forward, y = sideways (right is +), z = up. Feet z=0, shoulders 19, head 26.
+import math, os
+import numpy as np
+from PIL import Image
+from art_render import DIRS, SWING_ANGLES, ball, rotate, cone, render_layer
+
+class Pose:
+    """Works out where every body part is in one frame."""
+    def __init__(self, step=None, breath=0., lean=0., hand=None, twist=0., fall=0., hands=None, crouch=0.):
+        """step: walk phase 0..1 | hand: sword angle in degrees | hands: fixed spot (right, left)
+        crouch: bent knees | fall: 0..1 dying"""
+        self.lean, self.twist, self.fall = lean, twist, fall
+        wave = math.sin(step * 2 * math.pi) if step is not None else 0
+        self.z0 = breath + abs(wave) * 1.3 - crouch
+        self.top = lean * 6
+        self.sway = math.sin(step * 4 * math.pi) * .8 if step is not None else breath * .5
+        self.foot = {}
+        for s in (-1, 1):
+            lift = max(0, math.cos(step * 2 * math.pi) * s) * 2.2 if step is not None else 0
+            self.foot[s] = (wave * s * 5.5, s * 2.6, 1.6 + lift)
+            if step is None and (hand is not None or crouch):      # wide fighting stance
+                self.foot[s] = (-3.4 if s > 0 else 3.8, s * 3.2, 1.6)
+        self.shoulder = {s: self.pt(0, s * 5, 18.8) for s in (-1, 1)}
+        if hands: self.hand = {1: self.pt(*hands[0]), -1: self.pt(*hands[1])}
+        elif hand is not None:
+            a = math.radians(hand)
+            r, l = (math.cos(a) * 9.5, math.sin(a) * 9.5, 16), (2.5, -7, 14)
+            self.hand = {1: (r[0] + self.top, r[1], r[2] + self.z0), -1: (l[0] + self.top, l[1], l[2] + self.z0)}
+        else:
+            self.hand = {1: self.pt(3 - wave * 1.8, 6.6, 12), -1: self.pt(1 + wave * 3, -6.6, 12)}
+    def pt(self, x, y, z):
+        """Point on the upper body: turns and leans along."""
+        x, y = rotate(x, y, self.twist); return (x + self.top * min(1, z / 19), y, z + self.z0)
+    def arm(self, s, t):
+        """Point on the arm: t=0 shoulder, t=1 hand."""
+        return tuple(a + (b - a) * t for a, b in zip(self.shoulder[s], self.hand[s]))
+    def leg(self, s, t):
+        return tuple(a + (b - a) * t for a, b in zip((self.top * .4, s * 2.3, 10 + self.z0 * .5), self.foot[s]))
+    def fall_over(self, q):
+        if not self.fall: return q
+        a = self.fall * math.radians(84); c, s = math.cos(a), math.sin(a)
+        tip = lambda v: np.array([v[0] * c - v[2] * s + self.fall * 9, v[1], max(1.4, v[0] * s + v[2] * c)])
+        return [("k", tip(e[1]), tip(e[2]), *e[3:]) if e[0] == "k" else ("b", tip(e[1]), e[2], e[3]) for e in q]
+
+# ---------------------------------------------------------------- the man himself
+def figure(p):
+    q = []
+    for s in (-1, 1):
+        x, y, z = p.foot[s]
+        q += [cone(p.leg(s, 0), p.leg(s, 1), 2.3, 1.9, "trousers"), cone(p.leg(s, .6), p.leg(s, 1), 2.2, 2.1, "leather"),
+              ball((x + 1.3, y, z - .2), (2.9, 1.9, 1.6), "leather"),
+              cone(p.shoulder[s], p.arm(s, .75), 2.2, 1.9, "shirt"), cone(p.arm(s, .75), p.arm(s, .9), 1.6, 1.5, "skin"), ball(p.hand[s], 1.8, "skin")]
+    q += [cone(p.pt(0, 0, 18), p.pt(0, 0, 11), 4, 4, "shirt"), cone(p.pt(0, -3.2, 18.8), p.pt(0, 3.2, 18.8), 2.8, 2.8, "shirt"),
+          ball(p.pt(0, 0, 11.4), (4.4, 4.4, 1.2), "leather"), ball(p.pt(4.2, 0, 11.4), 1.1, "gold"),
+          ball(p.pt(0, 0, 26.4), (5.3, 5.1, 5.6), "skin"), ball(p.pt(5.4, 0, 25.7), (1, .8, .9), "skin"),
+          # red scarf: keeps you recognisable, even in full gear
+          cone(p.pt(.3, 0, 19.2), p.pt(-1, 0, 19.8), 4, 4.2, "scarf"),
+          cone(p.pt(-4, 1.4, 20), p.pt(-7.4 - p.lean, 2 - p.sway * 1.6, 18 + p.lean), 1.7, 1.5, "scarf"),
+          cone(p.pt(-7.4 - p.lean, 2 - p.sway * 1.6, 18 + p.lean), p.pt(-10.6 - p.lean * 4, 2.6 + p.sway * 2.6, 14.6 + p.lean * 3 + p.sway), 1.5, .9, "scarf")]
+    dead = p.fall > .5
+    for s in (-1, 1):
+        q += [ball(p.pt(4.6, s * 2.1, 27.7), (.9, 1.2, .5) if dead else (1, .9, 1.45), "hair" if dead else "pupil"), ball(p.pt(-.2, s * 4.9, 25.6), (1.2, .8, 1.4), "skin")]
+    return q
+
+def hair_low(p):
+    """Hair that also shows below a hat."""
+    return [ball(p.pt(-2.3, 0, 26.8), (4.4, 5.3, 4.9), "hair")] + [
+        cone(p.pt(x, y, 25), p.pt(x * 1.25, y * 1.2, z), 1.5, .5, "hair") for x, y, z in ((-5, 0, 21.6), (-4, 3.2, 22), (-4, -3.2, 21.8), (-1.6, 4.9, 22.8), (-1.6, -4.9, 22.8))]
+
+def hair(p):
+    q = hair_low(p) + [ball(p.pt(-1.6, 0, 29.6), (5.2, 5.4, 3.7), "hair")]
+    tufts = ((2.6, 1.8, 31.4, 4.8, 3.6, 31.2), (2.8, -.6, 31.8, 5.2, -1.4, 31.6), (1, -3.2, 31, 1.4, -6.4, 30.4), (1, 3.6, 31, 2, 6.6, 32.6),
+               (-1, -2.6, 31.6, -.4, -5.4, 34), (1, .4, 31.8, 3.4, 1.4, 34.4), (-3.4, 1.4, 31, -6.4, 2.6, 33.4), (-4.6, -1.6, 29.4, -8, -2.8, 30.6))
+    return q + [cone(p.pt(*v[:3]), p.pt(*v[3:]), 1.7, .5, "hair") for v in tufts]
+
+# ---------------------------------------------------------------- head
+def wayfarers_hat(p):
+    return [ball(p.pt(-2, 0, 30.6), (7.2, 7.8, 1), "shadow"), cone(p.pt(-1.8, 0, 31), p.pt(-2.4, 0, 35.4), 4.6, 2.9, "shadow"),
+            cone(p.pt(-2.4, 0, 35.4), p.pt(-7, 1.2, 38.4), 2.9, .8, "shadow"), ball(p.pt(-1.8, 0, 32.2), (5.1, 5.1, 1.1), "gold")]
+
+def iron_helm(p):
+    q = [ball(p.pt(-1.1, 0, 27.6), (5.9, 5.7, 5.8), "steel"), cone(p.pt(4.4, 0, 31), p.pt(5.6, 0, 25.4), .8, .8, "steel"),
+         cone(p.pt(3.8, 0, 32.2), p.pt(-5.6, 0, 31), .9, 1.1, "gold")]
+    return q + [cone(p.pt(1.8, s * 4.7, 26.5), p.pt(2.4, s * 4.2, 22.8), 1.4, 1, "steel") for s in (-1, 1)]
+
+def hood(p):
+    return [ball(p.pt(-1.7, 0, 26.5), (5.9, 5.9, 6.2), "cloak"), cone(p.pt(-3.4, 0, 29), p.pt(-8.6, 0, 27.6), 3.4, .9, "cloak"),
+            cone(p.pt(1.6, -3.6, 30.2), p.pt(1.6, 3.6, 30.2), 2, 2, "cloak")] + [
+            cone(p.pt(1.4, s * 4.4, 29.6), p.pt(.8, s * 4.6, 22.4), 1.7, 1.7, "cloak") for s in (-1, 1)]
+
+# ---------------------------------------------------------------- body
+def leather_harness(p):
+    q = [cone(p.pt(.2, 0, 17.8), p.pt(.2, 0, 12.4), 4.8, 4.6, "leather"), cone(p.pt(4.6, -3, 18.5), p.pt(4.8, 2.6, 13.4), .7, .7, "gold")]
+    for s in (-1, 1):
+        q += [ball(p.pt(0, s * 5.7, 19.4), (3, 2.7, 2.2), "leather"), cone(p.arm(s, .55), p.arm(s, .85), 2.3, 2.1, "leather")]
+    for i in range(7):
+        a = i * math.tau / 7; q.append(cone(p.pt(math.cos(a) * 3.7, math.sin(a) * 3.7, 11.5), p.pt(math.cos(a) * 5, math.sin(a) * 5, 8), 1.5, 1.5, "leather"))
+    return q
+
+def plate_armor(p):
+    q = [ball(p.pt(.7, 0, 16.8), (4.9, 5.3, 5), "steel"), cone(p.pt(5.3, 0, 19.6), p.pt(5.4, 0, 13.6), .6, .6, "gold"),
+         cone(p.pt(0, 0, 12), p.pt(0, 0, 8.6), 4.5, 5.6, "steel"), ball(p.pt(0, 0, 11.8), (5.1, 5.1, .9), "gold")]
+    for s in (-1, 1):
+        q += [ball(p.pt(0, s * 6.4, 20), (3.7, 3.4, 2.8), "steel"), ball(p.pt(0, s * 7.2, 18.2), (3.2, 2.6, 2.2), "steel"),
+              cone(p.arm(s, .5), p.arm(s, .88), 2.5, 2.3, "steel"), ball(p.hand[s], 2.1, "steel"),
+              cone(p.leg(s, .5), p.leg(s, .92), 2.6, 2.4, "steel")]
+    return q
+
+# ---------------------------------------------------------------- cloak
+def _cloth(p, color, hem, clasp, flare=1.65):
+    """Strips of cloth from shoulder to hem that trail behind when moving."""
+    q = [cone(p.pt(-1.6, -4.8, 20.2), p.pt(-1.6, 4.8, 20.2), 2.7, 2.7, color)]
+    for i, z in enumerate(hem):
+        y = -5.4 + i * 10.8 / (len(hem) - 1); curve = 1.6 * (1 - (y / 5.4) ** 2)
+        a = p.pt(-2.6 - curve, y, 19.4)
+        b = p.pt(-4.4 - curve - p.lean * 7 - p.sway * (1 + .4 * math.sin(i)), y * flare, z + p.lean * 3)
+        q.append(cone(a, b, 1.5, 1.7, color))
+    return q + [ball(p.pt(4.4, s * 2.4, 19.8), 1, clasp) for s in (-1, 1)]
+
+def travel_cloak(p): return _cloth(p, "cloak", [5] * 8, "gold")
+def shadow_cloak(p):
+    return _cloth(p, "shadow", [7, 3, 6, 2.4, 6.4, 2.8, 5.4, 3.4, 7], "eye_red", 1.8) + [
+        cone(p.pt(-3.2, s * 1.5, 20), p.pt(-4.2, s * 4.6, 26), 2, .8, "shadow") for s in (-1, 1)]
+
+# ---------------------------------------------------------------- lists
+PIECES = {                                    # slot -> key -> draw function (names and effects: armor.py)
+    "head":  {"wayfarers_hat": wayfarers_hat, "iron_helm": iron_helm, "hood": hood},
+    "body":   {"leather_harness": leather_harness, "plate_armor": plate_armor},
+    "cloak": {"travel_cloak": travel_cloak, "shadow_cloak": shadow_cloak},
+}
+HAIR = {None: "hair", "wayfarers_hat": "hair_low"}   # other headgear hides the hair
+LAYERS = {"figure": figure, "hair": hair, "hair_low": hair_low,
+         **{k: f for slot in PIECES.values() for k, f in slot.items()}}
+HANDS_BLOCK = ((7, 3, 17), (7.4, -3, 17.5))
+HANDS_BACK = ((-4.5, 6, 15), (-5.5, -6, 16))
+ANIMS = {
+    "idle":  [dict(breath=a) for a in (0, .4, .8, .4)],
+    "walk":  [dict(step=i / 8, lean=.25) for i in range(8)],
+    "swing": [dict(hand=h, twist=math.radians(h) * .3, lean=.45) for h in SWING_ANGLES],
+    "dash":  [dict(step=.2, lean=1.1, hands=HANDS_BACK), dict(step=.3, lean=1.3, hands=HANDS_BACK)],
+    "hurt":  [dict(lean=-.6, breath=-.6, hands=((2.5, 8, 18), (3, -8, 18)))],
+    # first frame stands still, the rest walks with the weapon raised
+    "block":  [dict(hands=HANDS_BLOCK, crouch=1, lean=.1)] + [dict(step=i / 8, hands=HANDS_BLOCK, crouch=1, lean=.2) for i in range(8)],
+    "windup": [dict(hands=((-6, 5.5, 20), (5, -5, 16)), twist=.5, crouch=h, lean=-.1) for h in (1.6, 2)],
+    "death": [dict(fall=v) for v in (.12, .3, .55, .8, .95, 1)],
+}
+
+def layers_for(outfit):
+    """outfit = {"head": key or None, "body": ..., "cloak": ...}"""
+    h = outfit.get("head")
+    return [l for l in ("figure", HAIR.get(h), h, outfit.get("body"), outfit.get("cloak")) if l in LAYERS]
+
+def layer_frame(layer, anim, i, direction):
+    p = Pose(**ANIMS[anim][i])
+    return render_layer(p.fall_over(LAYERS[layer](p)), direction * math.tau / DIRS)
+
+def save_sheet(name, out):
+    """Store colour (RGB) with depth in the alpha channel; 0 = empty."""
+    layer, anim = name[len("player_"):].rsplit("_", 1)
+    rows = []
+    for d in range(DIRS):
+        fs = [layer_frame(layer, anim, i, d) for i in range(len(ANIMS[anim]))]
+        rows.append(np.concatenate([np.dstack([rgb, np.where(z < 900, np.clip((z - 20) * 3, 1, 255), 0).astype(np.uint8)]) for rgb, z in fs], 1))
+    Image.fromarray(np.concatenate(rows, 0)).save(os.path.join(out, name + ".png"))
+
+def load_layer(name, out):
+    a = np.asarray(Image.open(os.path.join(out, name + ".png")))
+    return a[..., :3], np.where(a[..., 3] > 0, a[..., 3] / 3 + 20, 999.)

@@ -2,6 +2,8 @@
 import math, pygame
 from constants import *
 from weapons import WEAPONS
+from armor import ARMOR, owns_armor
+import graphics
 
 # Hub-local tile types
 STONE     = 4
@@ -22,6 +24,8 @@ EDRIC_POS          = (4 * TILE + TILE // 2,  4 * TILE + TILE // 2)
 CORVIN_POS         = (13 * TILE + TILE // 2, 7 * TILE + TILE // 2)  # grass area (merchant)
 
 SHIELD_COST        = 60
+PLATE_COST         = 250                          # Plate Armor, forged by Edric
+CORVIN_PLATE_COST  = 325                          # ... or by Corvin if Edric is dead
 UPGRADE_COSTS      = {1: 120, 2: 320, 3: 750}   # cost to reach that tier
 CORVIN_UPGRADE_COSTS = {1: 170, 2: 450}           # +40%, max tier 2
 CORVIN_CONSUMABLES = [
@@ -55,6 +59,8 @@ class HubScene:
         self.player_x = float(HUB_W // 2 * TILE + TILE // 2)
         self.player_y = float((HUB_H - 3) * TILE)
         self.fx = 0.0; self.fy = -1.0
+        self.walker = graphics.Walker(self.player_x, self.player_y)
+        graphics.set_outfit(save.get("armor"))
         self.font_s = pygame.font.SysFont("monospace", 15)
         self.font_m = pygame.font.SysFont("monospace", 20)
         self.font_g = pygame.font.SysFont("monospace", 28, bold=True)
@@ -103,6 +109,23 @@ class HubScene:
         pos = self._corvin_pos()
         return math.hypot(self.player_x - pos[0], self.player_y - pos[1]) < 60
 
+    def _plate_offer(self, cost):
+        """Shop entry for Plate Armor, as a list: empty once the player owns it."""
+        if owns_armor(self.save, "plate_armor"):
+            return []
+        return [{
+            "label":      f"{ARMOR['plate_armor']['name']}  —  {cost}g",
+            "affordable": self.save.get("gold", 0) >= cost,
+            "action":     "buy_plate",
+            "cost":       cost,
+        }]
+
+    def _buy_plate(self, item):
+        self.save["gold"] -= item["cost"]
+        self.save.setdefault("inventory_armor", []).append("plate_armor")
+        self.shop_msg       = "Added. Press [Tab] in the woods to wear it."
+        self.shop_msg_timer = 180
+
     def _build_shop_items(self):
         """Return list of shop option dicts."""
         items    = []
@@ -119,6 +142,7 @@ class HubScene:
                 "affordable": gold >= SHIELD_COST,
                 "action":     "buy_shield",
             })
+        items += self._plate_offer(PLATE_COST)
         if tier < 3:
             next_tier = tier + 1
             cost      = UPGRADE_COSTS[next_tier]
@@ -163,6 +187,7 @@ class HubScene:
             else:
                 items.append({"label": "That's the best I can do.",
                                "affordable": False, "action": None})
+            items = self._plate_offer(CORVIN_PLATE_COST) + items
         if not items:
             items.append({"label": "Nothing for you today.",
                           "affordable": False, "action": None})
@@ -178,6 +203,9 @@ class HubScene:
             return
         gold   = self.save.get("gold", 0)
         action = item["action"]
+        if action == "buy_plate":
+            self._buy_plate(item)
+            return
         if action.startswith("buy_"):
             key  = action[4:]
             cost = item["cost"]
@@ -210,6 +238,9 @@ class HubScene:
             return
         gold   = self.save.get("gold", 0)
         action = item["action"]
+        if action == "buy_plate":
+            self._buy_plate(item)
+            return
         if action == "buy_shield":
             self.save["gold"] = gold - SHIELD_COST
             self.save.setdefault("inventory_shields", []).append("wooden_shield")
@@ -236,15 +267,16 @@ class HubScene:
                         else:
                             return "quit"
                     if self.shop_active:
-                        shop_items = self._build_shop_items()
+                        corvin     = getattr(self, "shop_npc", "edric") == "corvin"
+                        shop_items = self._build_corvin_shop() if corvin else self._build_shop_items()
                         if e.key == pygame.K_UP:
                             self.shop_cursor = max(0, self.shop_cursor - 1)
                         elif e.key == pygame.K_DOWN:
                             self.shop_cursor = min(len(shop_items) - 1,
                                                    self.shop_cursor + 1)
                         elif e.key in (pygame.K_f, pygame.K_RETURN, pygame.K_KP_ENTER):
-                            if getattr(self, "shop_npc", "edric") == "corvin":
-                                self._corvin_shop_confirm(self._build_corvin_shop())
+                            if corvin:
+                                self._corvin_shop_confirm(shop_items)
                             else:
                                 self._shop_confirm(shop_items)
                     elif e.key == pygame.K_f:
@@ -372,10 +404,10 @@ class HubScene:
         # Player
         ssx = int(self.player_x - cam_x)
         ssy = int(self.player_y - cam_y)
-        pygame.draw.ellipse(self.screen, C_SHADOW, (ssx - 11, ssy + 9, 22, 11))
-        pygame.draw.circle(self.screen, C_PLAYER, (ssx, ssy), 15)
-        pygame.draw.circle(self.screen, C_EYE,
-            (int(ssx + self.fx * 9), int(ssy + self.fy * 9)), 5)
+        self.walker.update(self.player_x, self.player_y)
+        anim, index = ("walk", self.walker.phase) if self.walker.walking else ("idle", self.tick // 14)
+        graphics.draw_shadow(self.screen, ssx, ssy, 17)
+        graphics.draw_sprite(self.screen, graphics.frame("player", anim, index, self.fx, self.fy), ssx, ssy)
 
         self.draw_hud()
         if self.shop_active:

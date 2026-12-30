@@ -1,6 +1,6 @@
 # map_gen.py - Arena-based map generation (BoI/Archero style)
 # Supports variable room sizes: small (18×14), medium (26×20), large (34×26)
-import random, math, pygame
+import random, math
 from constants import *
 
 # Default (medium) room size — used as fallback
@@ -181,9 +181,7 @@ def generate_arena(doors=None, width=MAP_WIDTH, height=MAP_HEIGHT):
             if tilemap[ty][tx] == TREE and (tx, ty) not in visited:
                 trees.append((tx, ty, 1))
                 visited.add((tx, ty))
-    rng = random.Random(random.randint(0, 9999))
-    palette_map = {(tx, ty): rng.choice(TREE_PALETTE) for tx, ty, _ in trees}
-    return tilemap, trees, palette_map, spawn_positions, get_tile
+    return tilemap, trees, spawn_positions, get_tile
 
 
 def _clear_zone(tilemap, cx, cy, radius, w, h):
@@ -242,35 +240,4 @@ def generate_forest(doors=None, width=MAP_WIDTH, height=MAP_HEIGHT, clear_center
                     visited.add((tx, ty))
                 trees.append((tx, ty, size))
 
-    rng = random.Random(random.randint(0, 9999))
-    palette_map = {(tx, ty): rng.choice(TREE_PALETTE) for tx, ty, _ in trees}
-    return tilemap, trees, palette_map, spawn_positions, get_tile
-
-
-# ── Tile and tree drawing ─────────────────────────────────────────────────────
-
-def draw_tile(surface, tx, ty, sx, sy, get_tile):
-    t = get_tile(tx, ty)
-    r = pygame.Rect(sx, sy, TILE, TILE)
-    if t in (GRASS, TREE, PATH, BUSH):
-        pygame.draw.rect(surface, C_GRASS if (tx + ty) % 2 == 0 else C_GRASS_D, r)
-
-
-def draw_tree(surface, tx, ty, size, palette, cam_x, cam_y):
-    trunk_color, leaf_color, rim_color = palette
-    pw = size * TILE
-    cx = tx * TILE - cam_x + pw // 2
-    cy = ty * TILE - cam_y + pw // 2
-    pygame.draw.ellipse(surface, (15, 25, 15),
-        (cx - pw//2 + 8, cy + pw//4 - 4, pw - 8, pw // 3))
-    sb = max(6, size * 5)
-    pygame.draw.rect(surface, trunk_color, (cx - sb//2, cy, sb, pw // 2))
-    rh = int(pw * 0.52)
-    pygame.draw.circle(surface, leaf_color, (cx, cy - pw // 6), rh)
-    rng = random.Random(tx * 1000 + ty)
-    for _ in range(size * 3):
-        ox = rng.randint(-rh // 2, rh // 2)
-        oy = rng.randint(-rh // 2, rh // 2)
-        rb = rng.randint(rh // 4, rh // 2)
-        pygame.draw.circle(surface, leaf_color, (cx + ox, cy - pw // 6 + oy), rb)
-    pygame.draw.circle(surface, rim_color, (cx, cy - pw // 6), rh, 3)
+    return tilemap, trees, spawn_positions, get_tile

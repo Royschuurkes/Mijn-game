@@ -5,7 +5,8 @@ from constants import *
 from weapons import get_weapon, get_shield, combo_step_data, combo_length, is_finisher
 from enemy_defs import get_enemy
 from boss_defs import get_boss
-from sprite_animator import FRAME_W, FRAME_H
+from armor import armor_mod
+import graphics
 
 
 def normalize(x, y):
@@ -104,11 +105,11 @@ class Player:
 
         self.tick = 0
 
-        # Sprite animator
-        import os
-        from sprite_animator import SpriteAnimator
-        _sheet = os.path.join(os.path.dirname(__file__), "sprites", "player.png")
-        self.animator = SpriteAnimator(_sheet, scale=3) if os.path.exists(_sheet) else None
+        # Sprite animation
+        self.walker     = graphics.Walker(self.x, self.y)
+        self.anim_state = "idle"
+        self.anim_tick  = 0
+        graphics.set_outfit(save.get("armor"))
 
     # ── Properties ────────────────────────────────────────────────────────────
     @property
@@ -120,6 +121,9 @@ class Player:
     # ── Equipment helpers ────────────────────────────────────────────────────
     def _weapon(self):
         return get_weapon(self.save.get("main_hand", "sword"))
+
+    def _attack_cost(self, weapon):
+        return weapon["stamina_cost"] * armor_mod(self.save, "attack_stamina")
 
     def _shield(self):
         return get_shield(self.save.get("off_hand"))
@@ -154,7 +158,7 @@ class Player:
     # ── Attack input ──────────────────────────────────────────────────────────
     def _try_attack(self, block=False):
         weapon    = self._weapon()
-        stam_cost = weapon["stamina_cost"]
+        stam_cost = self._attack_cost(weapon)
         n_combo   = combo_length(weapon)
 
         if block: return
@@ -252,8 +256,10 @@ class Player:
         for e in events:
             if e.type == pygame.KEYDOWN and e.key == pygame.K_SPACE:
                 combo_elapsed = cur_swing - self.combo_timer
+                dodge_cost  = STAMINA_DODGE * armor_mod(self.save, "dodge_stamina")
+                dodge_speed = DODGE_SPEED * armor_mod(self.save, "dodge_speed")
                 dodge_ok = (self.dodge_timer <= 0 and self.dodge_cooldown <= 0
-                            and self.stamina >= STAMINA_DODGE
+                            and self.stamina >= dodge_cost
                             and self.dodge_timer == 0)
                 in_swing = self.combo_timer > 0 and combo_elapsed >= 3
                 if (dodge_ok and (not self.combo_timer > 0 or in_swing)
@@ -261,12 +267,13 @@ class Player:
                     bx, by = self.move_dx, self.move_dy
                     if math.hypot(bx, by) < 0.1:
                         bx, by = self.fx, self.fy
-                    self.dodge_dx            = bx * DODGE_SPEED
-                    self.dodge_dy            = by * DODGE_SPEED
+                    self.dodge_dx            = bx * dodge_speed
+                    self.dodge_dy            = by * dodge_speed
                     self.dodge_timer         = DODGE_FRAMES
                     self.dodge_cooldown      = DODGE_CD
-                    self.stamina            -= STAMINA_DODGE
-                    self.stamina_delay       = STAMINA_DELAY
+                    if dodge_cost > 0:      # a free dodge does not interrupt recovery either
+                        self.stamina        -= dodge_cost
+                        self.stamina_delay   = STAMINA_DELAY
                     self.scale_x = 1.4; self.scale_y = 0.7
                     self.dash_strike_window  = DODGE_FRAMES + 8
                     self.dodge_burst_pending = True
@@ -333,7 +340,8 @@ class Player:
                   and self.stamina > 0)
         self._sprint_active = sprint
         if sprint:
-            self.stamina = max(0, self.stamina - SPRINT_STAMINA)
+            self.stamina = max(0, self.stamina - SPRINT_STAMINA
+                               * armor_mod(self.save, "sprint_stamina"))
 
         weapon     = self._weapon()
         n_combo    = combo_length(weapon)
@@ -445,7 +453,8 @@ class Player:
             self.stamina_delay -= 1
         elif not block and not sprint and self.stamina < self.stamina_max:
             self.stamina = min(self.stamina_max,
-                               self.stamina + (self.stamina_max * STAMINA_REGEN_PCT / FPS))
+                               self.stamina + (self.stamina_max * STAMINA_REGEN_PCT / FPS)
+                               * armor_mod(self.save, "stamina_regen"))
 
         # Active effects countdown
         for eff in self.save.get("active_effects", {}):
@@ -503,7 +512,7 @@ class Player:
         # Buffered input
         if self.combo_buffered and self.combo_timer == 0:
             self.combo_buffered = False
-            stam_cost = weapon["stamina_cost"]
+            stam_cost = self._attack_cost(weapon)
             if (self.stamina >= stam_cost and self.can_attack
                     and self.dodge_timer == 0):
                 next_s    = (self.combo_step % n_combo) + 1
@@ -525,7 +534,7 @@ class Player:
         if self.dodge_timer > 0 or self.flinch_cooldown > 0: return False
         if self.has_active_effect("invis"): return False
         if getattr(self, "god_mode", False): return False
-        self.hp = max(0, self.hp - damage)
+        self.hp = max(0, self.hp - damage * armor_mod(self.save, "damage_taken"))
         knx, kny = normalize(self.x - from_x, self.y - from_y)
         self.flinch_timer    = FLINCH_PLAYER
         self.flinch_cooldown = FLINCH_CD_PLAYER
@@ -540,6 +549,7 @@ class Player:
             return False
         if stamina_cost is None:
             stamina_cost = stats[0]  # block stamina cost
+        stamina_cost *= armor_mod(self.save, "block_stamina")
         if self.shield_broken:
             return False
 
@@ -655,71 +665,60 @@ class Player:
         return hits
 
     # ── Drawing ───────────────────────────────────────────────────────────────
-    def _update_animator_state(self):
-        """Map current player game-state to sprite animation state."""
-        if self.animator is None:
-            return
-        if not self.alive:
-            self.animator.set_state("death")
-            return
-        if self.flinch_timer > 0:
-            self.animator.set_state("hurt")
-            return
-        if self.dodge_timer > 0 or self.is_charging:
-            self.animator.set_state("dash")
-            return
-        if self.combo_timer > 0:
-            step = self.combo_step
-            if step <= 1:
-                self.animator.set_state("attack_1")
-            elif step == 2:
-                self.animator.set_state("attack_2")
-            else:
-                self.animator.set_state("attack_3")
-            return
-        moving = abs(self.move_dx) > 0.1 or abs(self.move_dy) > 0.1
-        self.animator.set_state("walk" if moving else "idle")
+    def _sprite_frame(self, blocking):
+        """Pick the sprite frame that belongs to the current game state."""
+        self.walker.update(self.x, self.y)
+        step   = int(self.walker.phase)
+        moving = math.hypot(self.move_dx, self.move_dy) > 0.1
+
+        if not self.alive:                                state = "death"
+        elif self.flinch_timer > 0:                       state = "hurt"
+        elif self.dodge_timer > 0 or self.is_charging:    state = "dash"
+        elif self.combo_timer > 0:                        state = "swing"
+        elif self.finisher_windup > 0:                    state = "windup"
+        elif blocking:                                    state = "block"
+        else:                                             state = "walk" if moving else "idle"
+
+        self.anim_tick  = self.anim_tick + 1 if state == self.anim_state else 0
+        self.anim_state = state
+        t = self.anim_tick
+
+        if state == "swing":
+            # The arm follows the real swing, for every weapon and combo step
+            weapon = self._weapon()
+            sdata  = combo_step_data(weapon, self.combo_step)
+            prog   = ease_in_out(1.0 - self.combo_timer / sdata["swing_frames"])
+            fh     = math.degrees(math.atan2(self.fy, self.fx))
+            index  = graphics.swing_frame(
+                self._calc_swing_heading(fh, sdata["anim"], sdata["arc"], prog) - fh)
+        else:
+            index = {"death": min(5, t // 6), "hurt": 0, "dash": t // 5, "windup": t // 5,
+                     "block": 1 + step % 8 if moving else 0, "walk": step, "idle": t // 14}[state]
+        return graphics.frame("player", state, index, self.fx, self.fy)
 
     def draw(self, surface, cam_x, cam_y, block):
-        sx = int(self.x - cam_x); sy = int(self.y - cam_y); r = 15
-        rw   = max(6, int(r * self.scale_x))
-        rh_s = max(6, int(r * self.scale_y))
+        sx = int(self.x - cam_x); sy = int(self.y - cam_y)
+        weapon   = self._weapon()
+        shield   = self._shield()
+        blocking = bool(block and self._can_block())
 
-        weapon = self._weapon()
-        shield = self._shield()
+        glow = None
+        if self.alive and self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
+            glow = graphics.WHITE_FLASH
+        elif self.guard_break_timer > 0 and (self.guard_break_timer // 3) % 2 == 0:
+            glow = (130, 90, 0)
+        img = self._sprite_frame(blocking)
 
-        knip       = self.flinch_timer > 0 and (self.flinch_timer // 4) % 2 == 0
-        guard_knip = self.guard_break_timer > 0 and (self.guard_break_timer // 3) % 2 == 0
+        def draw_body():
+            graphics.draw_sprite(surface, img, sx, sy, self.scale_x, self.scale_y, glow)
 
-        # Shadow
-        pygame.draw.ellipse(surface, C_SHADOW, (sx - rw + 4, sy + rh_s - 4, rw * 2, rh_s))
+        def draw_weapon(end, start=(sx, sy), golden=False):
+            graphics.draw_sword(surface, start, end, golden)
+            if end[1] < start[1] - 4:       # points away from the camera: body goes in front
+                draw_body()
 
-        if self.animator is not None:
-            # ── Sprite body ───────────────────────────────────────────────────
-            self._update_animator_state()
-            facing_deg = math.degrees(math.atan2(self.fy, self.fx))
-            self.animator.update(facing_deg)
-
-            # Hit flash: tint white by drawing a white copy at low alpha
-            self.animator.draw(surface, sx, sy)
-            if self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
-                flash = pygame.Surface((FRAME_W * self.animator.scale,
-                                        FRAME_H * self.animator.scale), pygame.SRCALPHA)
-                flash.fill((255, 255, 255, 160))
-                w, h = flash.get_size()
-                surface.blit(flash, (sx - w // 2, sy - h // 2),
-                             special_flags=pygame.BLEND_RGBA_MULT)
-        else:
-            # ── Fallback: old ellipse body ────────────────────────────────────
-            if self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
-                kl = (255, 255, 255)
-            elif guard_knip:
-                kl = (255, 200, 50)
-            else:
-                kl = (220, 60, 60) if knip else (C_PLAYER_DODGE if self.dodge_timer > 0 else C_PLAYER)
-            pygame.draw.ellipse(surface, kl, (sx - rw, sy - rh_s, rw * 2, rh_s * 2))
-            pygame.draw.circle(surface, C_EYE,
-                (int(sx + self.fx * 9), int(sy + self.fy * 9)), 5)
+        graphics.draw_shadow(surface, sx, sy, 17)
+        draw_body()
 
         # Finisher charge glow
         fw = self.finisher_windup
@@ -737,16 +736,15 @@ class Player:
             surface.blit(gs, (sx - glow_r - 2, sy - glow_r - 2))
 
         fh  = math.degrees(math.atan2(self.fy, self.fx))
-        w_color     = weapon["color"]
-        w_color_tip = weapon["color_tip"]
 
         # Charge visual — weapon thrust forward
-        if self.charge_timer > 0:
+        if not self.alive:
+            pass
+        elif self.charge_timer > 0:
             reach_c = 55 + (CHARGE_FRAMES - self.charge_timer) * 3
             ex = sx + int(self.fx * reach_c)
             ey = sy + int(self.fy * reach_c)
-            pygame.draw.line(surface, (255, 240, 120), (sx, sy), (ex, ey), 6)
-            pygame.draw.circle(surface, (255, 255, 180), (ex, ey), 8)
+            draw_weapon((ex, ey), golden=True)
 
         elif self.combo_timer > 0:
             step  = self.combo_step
@@ -765,12 +763,7 @@ class Player:
             # Weapon line
             ex  = sx + math.cos(rad) * reach_t
             ey  = sy + math.sin(rad) * reach_t
-            lkl = (255, 220, 50) if self.is_dash_strike else w_color
-            pygame.draw.line(surface, lkl, (sx, sy), (int(ex), int(ey)),
-                             6 if self.is_dash_strike else 5)
-            tkl = (255, 255, 100) if self.is_dash_strike else w_color_tip
-            pygame.draw.circle(surface, tkl, (int(ex), int(ey)),
-                               7 if self.is_dash_strike else 5)
+            draw_weapon((ex, ey), golden=self.is_dash_strike)
 
             # Trail effects based on animation type
             if anim in ("sweep_right", "sweep_left", "wide_sweep") and prog > 0.05:
@@ -816,33 +809,28 @@ class Player:
                                        (impact_r + 2, impact_r + 2), impact_r, 3)
                     surface.blit(gs, (int(ex) - impact_r - 2, int(ey) - impact_r - 2))
 
+        elif self.finisher_windup > 0:
+            # Weapon pulled back, ready for the finisher
+            back = math.radians(fh + 145)
+            draw_weapon((sx + math.cos(back) * 40, sy + math.sin(back) * 40))
+
+        elif blocking and not shield:
+            # Weapon held across the body
+            side_x, side_y = self.fy, -self.fx
+            start = (sx + self.fx * 16 - side_x * 30, sy + self.fy * 14 - side_y * 30 - 3)
+            graphics.draw_sword(surface, start, (start[0] + side_x * 52, start[1] + side_y * 52))
+            if self.fy < -0.3:
+                draw_body()
+
         else:
             # Idle weapon position
-            rh2 = math.radians(fh + 40)
-            idle_reach = min(22, weapon["reach"] * 0.25)
-            pygame.draw.line(surface, w_color, (sx, sy),
-                (int(sx + math.cos(rh2) * idle_reach), int(sy + math.sin(rh2) * idle_reach)), 3)
+            rest = math.radians(fh + 40)
+            draw_weapon((sx + math.cos(rest) * 22, sy + math.sin(rest) * 22))
 
-        # Block visual
-        if block and self._can_block():
-            if shield:
-                sh  = math.radians(fh - 35)
-                bsx = int(sx + math.cos(sh) * 22)
-                bsy = int(sy + math.sin(sh) * 22)
-                s_color = shield["color"]
-                s_rim   = shield["color_rim"]
-                pygame.draw.circle(surface, s_color, (bsx, bsy), 13)
-                pygame.draw.circle(surface, s_rim, (bsx, bsy), 13, 2)
-            else:
-                # Weapon block: draw weapon held across body
-                bh = math.radians(fh - 50)
-                b_len = min(28, weapon["reach"] * 0.32)
-                bx1 = int(sx + math.cos(bh) * 10)
-                by1 = int(sy + math.sin(bh) * 10)
-                bx2 = int(sx + math.cos(bh) * (10 + b_len))
-                by2 = int(sy + math.sin(bh) * (10 + b_len))
-                pygame.draw.line(surface, w_color_tip, (bx1, by1), (bx2, by2), 4)
-                pygame.draw.line(surface, w_color, (bx1, by1), (bx2, by2), 2)
+        if blocking and shield and self.alive:
+            sh = math.radians(fh - 35)
+            graphics.draw_shield(surface, int(sx + math.cos(sh) * 22), int(sy + math.sin(sh) * 22),
+                                 shield["color"], shield["color_rim"])
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -879,6 +867,7 @@ class Enemy:
         self.windup_dx       = 0.0; self.windup_dy = 0.0
         self.scale_x         = 1.0; self.scale_y   = 1.0
         self.hit_stop        = 0
+        self.walker          = graphics.Walker(self.x, self.y)
 
         # Wolf state machine
         self.wolf_state      = "afstand"
@@ -1185,46 +1174,69 @@ class Enemy:
             self.y += sy * SEP_FORCE
 
     # ── Drawing ───────────────────────────────────────────────────────────────
+    SPRITES = {"wolf": "wolf", "ranged": "archer", "melee": "swordsman", "iron_warden": "warden"}
+
+    def _sprite_frame(self):
+        """Pick the sprite frame that belongs to the current AI state."""
+        who   = self.SPRITES.get(self.type, "swordsman")
+        ticks = pygame.time.get_ticks()
+        self.walker.update(self.x, self.y)
+        anim, index = ("walk", self.walker.phase) if self.walker.walking else ("idle", ticks // 230)
+
+        if who == "wolf":
+            if self.sleeping:                 anim, index = "sleep", ticks // 420
+            elif self.wolf_state == "windup": anim = "crouch"
+            elif self.wolf_state == "dash":   anim = "leap"
+        elif self.flinch_timer > 0:
+            anim = "hurt"
+        elif who == "archer":
+            if self.aim_timer > 0:
+                anim, index = "aim", 3 * (1 - self.aim_timer / (self.edef["aim_frames"] + 1))
+        elif self.anim_timer > 0:
+            anim, index = "swing", graphics.swing_frame(self._swing_angle())
+        return graphics.frame(who, anim, index, self.fx, self.fy)
+
+    def _swing_angle(self):
+        """Sword angle relative to facing during a melee attack."""
+        prog = 1.0 - self.anim_timer / self.edef.get("anim_frames", 20)
+        return -50 + ease_in_out(max(0.0, prog)) * 100
+
     def draw(self, surface, cam_x, cam_y):
-        sx   = int(self.x - cam_x); sy = int(self.y - cam_y)
-        r    = self.radius
-        rw   = max(4, int(r * self.scale_x))
-        rh_s = max(4, int(r * self.scale_y))
-        knip = self.flinch_timer > 0 and (self.flinch_timer // 4) % 2 == 0
+        sx = int(self.x - cam_x); sy = int(self.y - cam_y)
+        r  = self.radius
+        head = sy - r - 26                  # top of the sprite, for health bar and effects
 
-        if self.type == "wolf":
-            if knip:
-                kl = (255, 255, 255)
-            else:
-                g  = self.wolf_glow
-                kl = (int(160 + g * 95), int(130 + g * 100), int(60 + g * 80))
-        elif knip:
-            kl = (255, 255, 255)
-        elif self.type == "melee":
-            kl = C_MELEE
-        else:
-            kl = C_RANGED
+        glow = None
+        if self.flinch_timer > 0 and (self.flinch_timer // 4) % 2 == 0:
+            glow = graphics.WHITE_FLASH
+        elif self.wolf_glow > 0.1:          # wolf telegraphs its leap
+            g    = self.wolf_glow
+            glow = (int(130 * g), int(90 * g), int(20 * g))
+        # A sleeping wolf already lies flat; squashing it again looks wrong
+        qx, qy = (1.0, 1.0) if self.sleeping else (self.scale_x, self.scale_y)
+        img = self._sprite_frame()
 
-        pygame.draw.ellipse(surface, C_SHADOW, (sx - rw + 4, sy + rh_s - 4, rw * 2, rh_s))
-        pygame.draw.ellipse(surface, kl, (sx - rw, sy - rh_s, rw * 2, rh_s * 2))
+        def draw_body():
+            graphics.draw_sprite(surface, img, sx, sy, qx, qy, glow)
 
-        if self.type == "wolf":
-            g = self.wolf_glow
-            if g > 0.1:
-                glow_r = int(r * 1.6 + g * 12)
-                ga     = int(g * 180)
-                gs     = pygame.Surface((glow_r * 2 + 4, glow_r * 2 + 4), pygame.SRCALPHA)
-                pygame.draw.circle(gs, (255, 220, 80, ga),
-                                   (glow_r + 2, glow_r + 2), glow_r)
-                surface.blit(gs, (sx - glow_r - 2, sy - glow_r - 2))
+        graphics.draw_shadow(surface, sx, sy, r + 4)
+        draw_body()
 
-        pygame.draw.circle(surface, C_EYE,
-            (int(sx + self.fx * int(r * 0.6)), int(sy + self.fy * int(r * 0.6))), 5)
+        if self.edef["ai"] == "melee":
+            fh = math.degrees(math.atan2(self.fy, self.fx))
+            if self.anim_timer > 0:     angle, reach = fh + self._swing_angle(), 42
+            elif self.windup_timer > 0: angle, reach = fh + 160, 22
+            else:                       angle, reach = fh + 35, 25
+            a   = math.radians(angle)
+            end = (sx + math.cos(a) * reach, sy + math.sin(a) * reach)
+            graphics.draw_sword(surface, (sx, sy), end)
+            if end[1] < sy - 4:
+                draw_body()
 
         if self.sleeping:
             bob = int(math.sin(pygame.time.get_ticks() * 0.0015) * 5)
             zs  = pygame.font.Font(None, 22).render("z z z", True, (160, 185, 255))
-            surface.blit(zs, (sx - zs.get_width() // 2, sy - rh_s - 20 + bob))
+            surface.blit(zs, (sx - zs.get_width() // 2, sy - r - 12 + bob))
 
         if self.burning_timer > 0:
             puls   = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() * 0.015)
@@ -1237,31 +1249,10 @@ class Enemy:
 
         bw    = r * 3
         ratio = max(0, self.hp / self.hp_max)
-        pygame.draw.rect(surface, (80, 20, 20),  (sx - bw//2, sy - r - 10, bw, 6))
-        pygame.draw.rect(surface, (220, 60, 60), (sx - bw//2, sy - r - 10, int(bw * ratio), 6))
+        pygame.draw.rect(surface, (80, 20, 20),  (sx - bw//2, head - 10, bw, 6))
+        pygame.draw.rect(surface, (220, 60, 60), (sx - bw//2, head - 10, int(bw * ratio), 6))
 
-        fh = math.degrees(math.atan2(self.fy, self.fx))
-        if self.type == "melee":
-            if self.anim_timer > 0:
-                t_raw = 1.0 - self.anim_timer / 20
-                prog  = ease_in_out(t_raw)
-                zh    = fh - 50 + prog * 100
-                rad   = math.radians(zh)
-                pygame.draw.line(surface, C_SWORD, (sx, sy),
-                    (int(sx + math.cos(rad) * 42), int(sy + math.sin(rad) * 42)), 4)
-            elif self.windup_timer > 0:
-                rh2 = math.radians(fh + 160)
-                pygame.draw.line(surface, C_SWORD, (sx, sy),
-                    (int(sx + math.cos(rh2) * 22), int(sy + math.sin(rh2) * 22)), 3)
-            else:
-                rh2 = math.radians(fh + 35)
-                pygame.draw.line(surface, C_SWORD, (sx, sy),
-                    (int(sx + math.cos(rh2) * 25), int(sy + math.sin(rh2) * 25)), 3)
-        elif self.type == "ranged":
-            bh = math.radians(fh)
-            bx = int(sx + math.cos(bh) * 18); by = int(sy + math.sin(bh) * 18)
-            pygame.draw.line(surface, (140, 100, 50), (sx, sy), (bx, by), 3)
-            pygame.draw.circle(surface, (160, 120, 60), (bx, by), 5)
+        if self.type == "ranged":
             aim_t = self.aim_timer
             if aim_t > 0:
                 AIM_FRAMES = self.edef.get("aim_frames", 35)

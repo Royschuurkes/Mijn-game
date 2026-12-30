@@ -6,6 +6,9 @@ from entities import Player, Enemy, Boss, Arrow, normalize, angle_diff
 from effects import ScreenShake, FreezeFrames, ParticleSystem, DamageNumberSystem, HitFlash
 from level_manager import LevelManager, generate_floor_graph, OPPOSITE
 from items import ITEMS, RARITY_COLOR, RARITY_NAME, pick_items
+from armor import ARMOR, ARMOR_COLOR, armor_mod, chest_pool, owns_armor
+from equip_menu import EquipMenu
+import graphics
 import sound
 
 
@@ -14,7 +17,7 @@ def pulse_color(base, highlight, t, speed=0.08):
     return tuple(int(base[i] + (highlight[i] - base[i]) * f) for i in range(3))
 
 
-class BaseLevel:
+class BaseLevel(EquipMenu):
     """Base class for all levels. Override the abstract methods for level-specific behavior."""
 
     def __init__(self, screen, clock, save):
@@ -54,8 +57,16 @@ class BaseLevel:
         raise NotImplementedError
 
     def _draw_decorations(self, surface, cam_x, cam_y):
-        """Draw level-specific decorations (trees, campfires, etc.)."""
+        """Draw level-specific decorations (campfires, etc.)."""
         raise NotImplementedError
+
+    def _tall_objects(self, surface, cam_x, cam_y):
+        """Things characters can stand behind: list of (ground_y, draw_function)."""
+        return []
+
+    def _draw_light(self, surface, cam_x, cam_y):
+        """Level-specific lighting, drawn over the world. Override in subclass."""
+        pass
 
     def _draw_rest_room_objects(self, surface, cam_x, cam_y):
         """Draw fountain, item pedestal, floor portal, etc."""
@@ -124,7 +135,6 @@ class BaseLevel:
         self.boss               = None
         self.campfire_positions = []
         self.equip_menu_active  = False
-        self.equip_cursor       = 0
         self.inv_cursor         = 0
         self.inv_scroll         = 0
         self.rest_message_timer  = 0
@@ -229,10 +239,9 @@ class BaseLevel:
 
     def _unpack_map_data(self, room):
         """Unpack map data from room dict. Override for different map formats."""
-        tilemap, trees, palette_map, spawn_positions, get_tile = room["map_data"]
+        tilemap, trees, spawn_positions, get_tile = room["map_data"]
         self.tilemap         = tilemap
         self.trees           = trees
-        self.palette_map     = palette_map
         self._spawn_positions = spawn_positions
         self.get_tile        = get_tile
         # Derive map dimensions from actual tilemap (supports variable room sizes)
@@ -437,6 +446,12 @@ class BaseLevel:
                     "key":       loot_key,
                     "picked_up": False,
                 })
+            armor_key = enemy.edef.get("loot_armor")
+            if armor_key and not owns_armor(self.save, armor_key):
+                self._drop_armor(armor_key, enemy.x + 26, enemy.y + 8)
+
+    def _drop_armor(self, key, x, y):
+        self.ground_items.append({"pos": (x, y), "key": key, "picked_up": False})
 
     def _handle_f_key(self):
         room = self.floor_graph[self.current_pos]
@@ -552,6 +567,13 @@ class BaseLevel:
                 DamageNumber(sp.x, sp.y - 20, f"+{amount}g", (220, 185, 55), large=False))
             sound.play("level_up")
             return
+        if key in ARMOR:
+            if not owns_armor(self.save, key):
+                self.save.setdefault("inventory_armor", []).append(key)
+            self.damage_numbers.add(sp.x, sp.y - 20, f"{ARMOR[key]['name']}  [Tab]",
+                                    color_override=True, override_color=ARMOR_COLOR)
+            sound.play("level_up")
+            return
         item    = ITEMS[key]
         items   = self.save.setdefault("items", [])
         charges = self.save.setdefault("item_charges", {})
@@ -577,6 +599,13 @@ class BaseLevel:
             "amount":    gold,
             "picked_up": False,
         })
+        if chest["type"] == "iron":
+            # Skip armor that already lies somewhere on this floor
+            lying = {gi["key"] for room in self.floor_graph.values()
+                     for gi in room.get("ground_items", []) if not gi["picked_up"]}
+            pool  = [k for k in chest_pool(self.save) if k not in lying]
+            if pool:
+                self._drop_armor(random.choice(pool), cx, cy + 26)
         if chest["type"] == "iron" and self.level_mgr.claim_floor_item():
             from items import pick_items
             candidates = pick_items(1, self.save.get("items", []))
@@ -607,288 +636,6 @@ class BaseLevel:
             and math.hypot(sp.x - self.chest["pos"][0],
                            sp.y - self.chest["pos"][1]) < 55
         )
-
-    # ── Equipment menu ───────────────────────────────────────────────────────
-
-    def _inv_items(self):
-        """Flat list of all inventory entries for the new equipment screen."""
-        from weapons import WEAPONS, SHIELDS
-        result = []
-        for k in self.save.get("inventory_weapons", ["sword"]):
-            result.append({"key": k, "cat": "Weapon", "data": WEAPONS.get(k, {})})
-        for k in self.save.get("inventory_shields", []):
-            result.append({"key": k, "cat": "Shield", "data": SHIELDS.get(k, {})})
-        for k in self.save.get("items", []):
-            if k in ITEMS:
-                t = ITEMS[k]["type"]
-                result.append({"key": k, "cat": t.title(), "data": ITEMS[k]})
-        return result
-
-    def _inv_equip_selected(self, slot):
-        """Equip the currently highlighted item into the given slot (0=main, 1=off)."""
-        items = self._inv_items()
-        if not items:
-            return
-        self.inv_cursor = max(0, min(self.inv_cursor, len(items) - 1))
-        entry = items[self.inv_cursor]
-        cat   = entry["cat"]
-        key   = entry["key"]
-        if slot == 0 and cat == "Weapon":
-            self.save["main_hand"] = key
-            sound.play("level_up")
-        elif slot == 1 and cat == "Shield":
-            self.save["off_hand"] = key
-            sound.play("level_up")
-        elif slot == 0 and cat == "Active":
-            active = [k for k in self.save.get("items", [])
-                      if ITEMS[k]["type"] == "active"]
-            if key in active:
-                self.save["active_item_slot"] = active.index(key)
-                sound.play("level_up")
-
-    def _handle_equip_events(self, events):
-        _SLOT_KEYS = {
-            pygame.K_1: 0, pygame.K_KP1: 0,
-            pygame.K_2: 1, pygame.K_KP2: 1,
-            pygame.K_3: 2, pygame.K_KP3: 2,
-            pygame.K_4: 3, pygame.K_KP4: 3,
-            pygame.K_5: 4, pygame.K_KP5: 4,
-        }
-        items   = self._inv_items()
-        n       = len(items)
-        visible = 10
-        for e in events:
-            if e.type != pygame.KEYDOWN:
-                continue
-            if e.key == pygame.K_UP:
-                self.inv_cursor = max(0, self.inv_cursor - 1)
-            elif e.key == pygame.K_DOWN:
-                self.inv_cursor = min(max(0, n - 1), self.inv_cursor + 1)
-            elif e.key in _SLOT_KEYS:
-                slot_n = _SLOT_KEYS[e.key]
-                if items and self.inv_cursor < len(items):
-                    entry = items[self.inv_cursor]
-                    if entry["cat"] == "Active":
-                        hotbar = self.save.setdefault("hotbar", [None] * 5)
-                        while len(hotbar) < 5:
-                            hotbar.append(None)
-                        hotbar[slot_n] = entry["key"]
-                        sound.play("level_up")
-                    elif entry["cat"] == "Weapon" and slot_n == 0:
-                        self._inv_equip_selected(0)
-                    elif entry["cat"] == "Shield" and slot_n == 1:
-                        self._inv_equip_selected(1)
-            elif e.key == pygame.K_e:
-                if items and self.inv_cursor < len(items):
-                    entry = items[self.inv_cursor]
-                    if entry["cat"] == "Accessory":
-                        self.save["accessory"] = entry["key"]
-                        sound.play("level_up")
-            elif e.key in (pygame.K_0, pygame.K_KP0):
-                if items and self.inv_cursor < len(items):
-                    cat = items[self.inv_cursor]["cat"]
-                    if cat == "Weapon":
-                        self.save["main_hand"] = None
-                    elif cat == "Shield":
-                        self.save["off_hand"] = None
-                    elif cat == "Accessory":
-                        self.save["accessory"] = None
-                    else:
-                        self.save["off_hand"] = None
-                else:
-                    self.save["off_hand"] = None
-                sound.play("level_up")
-            # Scroll to keep cursor visible
-            if self.inv_cursor < self.inv_scroll:
-                self.inv_scroll = self.inv_cursor
-            elif self.inv_cursor >= self.inv_scroll + visible:
-                self.inv_scroll = self.inv_cursor - visible + 1
-
-    def _draw_equip_menu(self):
-        from weapons import get_weapon, get_shield, combo_length
-
-        # ── Full-screen dark overlay ──────────────────────────────────────────
-        overlay = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
-        overlay.fill((8, 6, 4, 210))
-        self.screen.blit(overlay, (0, 0))
-
-        C_BG      = (18, 15, 12)
-        C_PANEL   = (26, 22, 17)
-        C_BORDER  = (55, 48, 36)
-        C_SLOT    = (35, 30, 22)
-        C_TEXT    = (220, 210, 185)
-        C_DIM     = (110, 100, 80)
-        C_GOLD    = (220, 185, 80)
-        C_SEL     = (50, 44, 32)
-        C_BODY    = (80, 68, 50)
-
-        LEFT_W  = 230
-        DIVIDER = LEFT_W + 8
-        PAD     = 14
-
-        # ── Left panel background ─────────────────────────────────────────────
-        pygame.draw.rect(self.screen, C_PANEL, (0, 0, LEFT_W, SCREEN_H))
-        pygame.draw.line(self.screen, C_BORDER, (LEFT_W, 0), (LEFT_W, SCREEN_H), 1)
-
-        # "CHARACTER" header
-        ht = self.font_s.render("CHARACTER", True, C_GOLD)
-        self.screen.blit(ht, (LEFT_W // 2 - ht.get_width() // 2, PAD))
-
-        # ── Character silhouette ──────────────────────────────────────────────
-        cx = LEFT_W // 2
-        fig_y = 70
-        # Head
-        pygame.draw.circle(self.screen, C_BODY, (cx, fig_y + 16), 14)
-        pygame.draw.circle(self.screen, C_BORDER, (cx, fig_y + 16), 14, 1)
-        # Body
-        pygame.draw.rect(self.screen, C_BODY,
-                         (cx - 18, fig_y + 32, 36, 44), border_radius=5)
-        pygame.draw.rect(self.screen, C_BORDER,
-                         (cx - 18, fig_y + 32, 36, 44), 1, border_radius=5)
-        # Arms
-        pygame.draw.rect(self.screen, C_BODY, (cx - 30, fig_y + 34, 12, 30), border_radius=3)
-        pygame.draw.rect(self.screen, C_BODY, (cx + 18, fig_y + 34, 12, 30), border_radius=3)
-        # Legs
-        pygame.draw.rect(self.screen, C_BODY, (cx - 15, fig_y + 78, 12, 26), border_radius=3)
-        pygame.draw.rect(self.screen, C_BODY, (cx + 3,  fig_y + 78, 12, 26), border_radius=3)
-
-        # ── Equipment slots ───────────────────────────────────────────────────
-        main_hand  = self.save.get("main_hand", "sword")
-        off_hand   = self.save.get("off_hand")
-        accessory  = self.save.get("accessory")
-
-        def draw_slot(label, value, sy, hint):
-            lt = self.font_s.render(label, True, C_DIM)
-            self.screen.blit(lt, (PAD, sy))
-            box_y = sy + 14
-            pygame.draw.rect(self.screen, C_SLOT,
-                             (PAD, box_y, LEFT_W - PAD * 2, 30), border_radius=4)
-            pygame.draw.rect(self.screen, C_BORDER,
-                             (PAD, box_y, LEFT_W - PAD * 2, 30), 1, border_radius=4)
-            name_t = self.font_s.render(value or "—", True,
-                                        C_GOLD if value else C_DIM)
-            self.screen.blit(name_t, (PAD + 6, box_y + 7))
-            kt = self.font_s.render(hint, True, (80, 75, 60))
-            self.screen.blit(kt, (LEFT_W - PAD - kt.get_width(), box_y + 7))
-
-        from weapons import WEAPONS, SHIELDS
-        mh_name = WEAPONS.get(main_hand, {}).get("name", main_hand) if main_hand else None
-        oh_name = SHIELDS.get(off_hand,  {}).get("name", off_hand)  if off_hand  else None
-        ac_name = ITEMS.get(accessory,   {}).get("name", accessory) if accessory else None
-
-        draw_slot("Main Hand",  mh_name, 192, "[1]")
-        draw_slot("Off Hand",   oh_name, 254, "[2]")
-        draw_slot("Accessory",  ac_name, 316, "[E]")
-
-        # ── Right panel ───────────────────────────────────────────────────────
-        rx      = DIVIDER + PAD
-        rw      = SCREEN_W - rx - PAD
-        inv_hdr = self.font_s.render("INVENTORY", True, C_GOLD)
-        self.screen.blit(inv_hdr, (rx, PAD))
-
-        items    = self._inv_items()
-        visible  = 10
-        row_h    = 28
-        list_y   = 36
-        stat_h   = 150
-        list_h   = SCREEN_H - list_y - stat_h - 8
-
-        # Clamp cursor
-        if items:
-            self.inv_cursor = max(0, min(self.inv_cursor, len(items) - 1))
-
-        # Scroll
-        if self.inv_cursor < self.inv_scroll:
-            self.inv_scroll = self.inv_cursor
-        elif self.inv_cursor >= self.inv_scroll + visible:
-            self.inv_scroll = self.inv_cursor - visible + 1
-
-        CAT_COLORS = {
-            "Weapon": (180, 140, 80),
-            "Shield": (100, 150, 200),
-            "Active": (160, 220, 120),
-            "Passive": (180, 130, 200),
-        }
-
-        for i, entry in enumerate(items[self.inv_scroll: self.inv_scroll + visible]):
-            real_i  = i + self.inv_scroll
-            ry      = list_y + i * row_h
-            is_sel  = (real_i == self.inv_cursor)
-            bg      = C_SEL if is_sel else C_PANEL
-            pygame.draw.rect(self.screen, bg,
-                             (rx - 4, ry, rw + 4, row_h - 2), border_radius=3)
-            if is_sel:
-                pygame.draw.rect(self.screen, C_GOLD,
-                                 (rx - 4, ry, 2, row_h - 2))
-
-            name_t = self.font_s.render(entry["data"].get("name", entry["key"]),
-                                        True, C_TEXT if is_sel else C_DIM)
-            self.screen.blit(name_t, (rx + 6, ry + 6))
-
-            cat_kl = CAT_COLORS.get(entry["cat"], C_DIM)
-            ct     = self.font_s.render(entry["cat"], True, cat_kl)
-            self.screen.blit(ct, (rx + rw - ct.get_width() - 4, ry + 6))
-            # Hotbar slot badge for active items
-            if entry["cat"] == "Active":
-                hb = self.save.get("hotbar", [])
-                for si, hk in enumerate(hb):
-                    if hk == entry["key"]:
-                        bt = self.font_s.render(f"[{si+1}]", True, C_GOLD)
-                        self.screen.blit(bt, (rx + rw - ct.get_width() - bt.get_width() - 10, ry + 6))
-                        break
-
-        # Divider between list and stats
-        sep_y = list_y + visible * row_h + 4
-        pygame.draw.line(self.screen, C_BORDER,
-                         (rx - 4, sep_y), (SCREEN_W - PAD, sep_y), 1)
-
-        # ── Stat block for selected item ──────────────────────────────────────
-        sy = sep_y + 10
-        if items:
-            entry = items[self.inv_cursor]
-            key   = entry["key"]
-            cat   = entry["cat"]
-            data  = entry["data"]
-
-            name_t = self.font_m.render(data.get("name", key), True, C_GOLD)
-            self.screen.blit(name_t, (rx, sy))
-            sy += 22
-
-            stats = []
-            if cat == "Weapon":
-                w = get_weapon(key)
-                stats = [
-                    f"Damage: {w['damage']:.0f}",
-                    f"Reach: {w['reach']}    Combo: {combo_length(w)} hits",
-                    f"Stamina: {w['stamina_cost']}",
-                ]
-                if w.get("can_block"):
-                    stats.append(f"Block: {w['block_stamina']:.0f} stam  "
-                                 f"Parry: {w['parry_window']}f")
-            elif cat == "Shield":
-                s = get_shield(key)
-                if s:
-                    stats = [
-                        f"Block stamina: {s['stamina_cost']:.0f}",
-                        f"Parry window: {s['parry_window']}f",
-                    ]
-            else:
-                charges = self.save.get("item_charges", {})
-                c = charges.get(key, data.get("charges", 1))
-                stats = [f"Charges: {c}"]
-                for line in data.get("description", "").split("\n"):
-                    if line.strip():
-                        stats.append(line.strip())
-
-            for line in stats:
-                lt = self.font_s.render(line, True, C_DIM)
-                self.screen.blit(lt, (rx, sy))
-                sy += 18
-
-        # ── Key hints ─────────────────────────────────────────────────────────
-        hints = "[↑↓] Navigate    [1] Main / Hotbar1    [2] Off Hand / Hotbar2    [3-5] Hotbar3-5    [E] Equip Accessory    [0] Unequip    [Tab/Esc] Close"
-        ht2   = self.font_s.render(hints, True, (70, 65, 52))
-        self.screen.blit(ht2, (rx, SCREEN_H - 18))
 
     # ═════════════════════════════════════════════════════════════════════════
     #  UPDATE
@@ -1048,6 +795,9 @@ class BaseLevel:
         sp   = self.player
         fh   = math.degrees(math.atan2(sp.fy, sp.fx))
         dead = []
+        sight = armor_mod(self.save, "aggro")
+        for e in self.enemies:
+            e.aggro_range = e.edef["aggro_range"] * sight
         # Group aggro — if one wakes, wake all in same group
         newly_aggroed = set()
         for e in self.enemies:
@@ -1245,6 +995,7 @@ class BaseLevel:
 
     def _player_got_hit(self, damage):
         sp = self.player
+        damage *= armor_mod(self.save, "damage_taken")
         self.damage_numbers.add(sp.x, sp.y - 20, damage, is_player_damage=True)
         self.shake.start(8, 14)
         self.freeze.start(4)
@@ -1410,15 +1161,18 @@ class BaseLevel:
         self._draw_ground_items(surface, cam_x, cam_y)
         self.particles.draw(surface, cam_x, cam_y)
 
-        for e in self.enemies:
-            e.draw(surface, cam_x, cam_y)
-        if self.boss:
-            self.boss.draw(surface, cam_x, cam_y)
+        # Sorted by depth: whoever stands lower on screen is in front
+        queue = self._tall_objects(surface, cam_x, cam_y)
+        for e in self.enemies + ([self.boss] if self.boss else []):
+            queue.append((e.y + graphics.FEET, lambda e=e: e.draw(surface, cam_x, cam_y)))
+        queue.append((sp.y + graphics.FEET, lambda: sp.draw(surface, cam_x, cam_y, block)))
+        for _, draw in sorted(queue, key=lambda q: q[0]):
+            draw()
         for arrow in self.arrows:
             arrow.draw(surface, cam_x, cam_y)
-        sp.draw(surface, cam_x, cam_y, block)
 
         self._draw_decorations(surface, cam_x, cam_y)
+        self._draw_light(surface, cam_x, cam_y)
         self.damage_numbers.draw(surface, cam_x, cam_y)
         self.flash.draw(surface)
 

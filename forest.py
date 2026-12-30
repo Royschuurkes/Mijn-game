@@ -4,10 +4,11 @@ import math, random, pygame
 from constants import *
 from entities import Enemy
 from base_level import BaseLevel
-from map_gen import (generate_forest, generate_arena, draw_tile, draw_tree,
-                     MAP_WIDTH, MAP_HEIGHT, ROOM_SIZES)
+from map_gen import generate_forest, generate_arena, MAP_WIDTH, MAP_HEIGHT, ROOM_SIZES
+from armor import ARMOR, ARMOR_COLOR
 from level_manager import generate_floor_graph
 import effects as _fx
+import graphics
 import sound
 
 
@@ -97,19 +98,24 @@ class ForestScene(BaseLevel):
             for tx in range(tx_start, tx_end):
                 sx = tx * TILE - cam_x
                 sy = ty * TILE - cam_y
-                draw_tile(surface, tx, ty, sx, sy, self.get_tile)
+                graphics.draw_ground(surface, tx, ty, sx, sy)
+
+    def _tall_objects(self, surface, cam_x, cam_y):
+        return [((ty + size) * TILE - 8,
+                 lambda tx=tx, ty=ty, size=size: graphics.draw_tree(surface, tx, ty, size, cam_x, cam_y))
+                for tx, ty, size in self.trees
+                if -160 < tx * TILE - cam_x < SCREEN_W + 60 and -160 < ty * TILE - cam_y < SCREEN_H + 160]
+
+    def _draw_light(self, surface, cam_x, cam_y):
+        fires = list(self.campfire_positions)
+        if self.rest_campfire_pos:
+            fires.append(self.rest_campfire_pos)
+        lights = [(self.player.x, self.player.y, graphics.PLAYER_LIGHT)]
+        lights += [(x, y, graphics.FIRE_LIGHT) for x, y in fires]
+        graphics.draw_night(surface, cam_x, cam_y, self.tick, lights)
+        graphics.draw_fireflies(surface, cam_x, cam_y, self.tick, self.map_w, self.map_h)
 
     def _draw_decorations(self, surface, cam_x, cam_y):
-        # Trees
-        for tx, ty, size in self.trees:
-            sx = tx * TILE - cam_x
-            sy = ty * TILE - cam_y
-            if (-TILE * 2 < sx < SCREEN_W + TILE * 2
-                    and -TILE * 2 < sy < SCREEN_H + TILE * 2):
-                palette = self.palette_map.get(
-                    (tx, ty), ((100, 65, 30), (45, 130, 40), (30, 100, 25)))
-                draw_tree(surface, tx, ty, size, palette, cam_x, cam_y)
-
         # Campfires
         for cx, cy in getattr(self, 'campfire_positions', []):
             sx   = int(cx - cam_x); sy = int(cy - cam_y)
@@ -246,7 +252,8 @@ class ForestScene(BaseLevel):
                     t = self.font_s.render(f"[F]  {amount}g", True, kl2)
                     surface.blit(t, (sx - t.get_width() // 2, sy - 30 - bob))
             else:
-                item  = ITEMS[gi["key"]]
+                key   = gi["key"]
+                item  = {"name": ARMOR[key]["name"], "color": ARMOR_COLOR} if key in ARMOR else ITEMS[key]
                 r     = int(7 + puls * 2)
                 gs    = pygame.Surface((r * 2 + 4, r * 2 + 4), pygame.SRCALPHA)
                 kl    = item["color"]

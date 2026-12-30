@@ -75,6 +75,7 @@ ENEMIES = {
         "exp":         40,
         "gold_chance": 0,         # drops key instead
         "loot_item":   "rusted_key",
+        "loot_armor":  "iron_helm",
         "color":       (85, 95, 105),
         "ai":          "melee",
 
