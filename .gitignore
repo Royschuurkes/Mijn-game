@@ -1,0 +1,8 @@
+__pycache__/
+.mypy_cache/
+# Los gekochte/gedownloade assets: niet publiceren
+Player_Knight.zip
+Player_Knight_extracted/
+sprites/player.png
+# Testspel (main.py --test)
+savegame_test.json

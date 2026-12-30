@@ -278,16 +278,30 @@ PHASE 4 — NPC system (first pass) + gold + inventory redesign
       Cannot sell wooden shield
   Visual: darker/greenish, distinct from Edric
 
-  ── ACCESSORY SLOT + INVENTORY REDESIGN — TODO ────────────────────────────
-  Still to build in Phase 4:
+  ── INVENTORY REDESIGN (COMPLETE) ────────────────────────────────────────
+  Tab → full-screen Dark Souls style equipment screen.
+  Left panel (230px): character silhouette + 3 slot boxes (Main Hand, Off Hand, Accessory)
+  Right panel: flat scrollable item list (all weapons/shields/active/passive in one list)
+    - Up/Down to navigate, category color badges (gold=weapon, blue=shield, green=active)
+    - [1] equip main hand (weapon) or assign to hotbar slot 1 (active item)
+    - [2] equip off hand (shield) or assign to hotbar slot 2 (active item)
+    - [3–5] assign active item to hotbar slot 3–5
+    - [0] unequip off hand
+    - Selected item shows full stats in bottom panel
+    - Hotbar slot badge [1]–[5] shown next to assigned active items in list
+
+  ── HOTBAR (COMPLETE) ────────────────────────────────────────────────────
+  5 item slots shown in HUD below the stamina bar.
+  - save["hotbar"] = list of 5 keys (or None)
+  - In-game [1]–[5] uses item in that slot
+  - In inventory: highlight active item + press [1]–[5] to assign to slot
+  - HUD shows slot number, item name (7 chars), charge count per slot
+
+  ── ACCESSORY SLOT — TODO ────────────────────────────────────────────────
+  Still to build:
   - Accessory equipment slot (neck/chain): save["accessory"]
   - Apply Edric's Chain -15% physical damage effect in combat
-  - Full inventory redesign (Tab → full screen, Dark Souls style):
-      Left: character silhouette with equipment slots
-            (main hand, off hand, accessory — armor later)
-      Right: inventory list (consumables, accessories)
-      Number keys to equip; no drag-and-drop
-      Current 3-tab system is placeholder until this is built
+  - In inventory screen the Accessory slot box is already drawn (placeholder)
 
 PHASE 5 — Story foundation
   Give the game a reason to exist.
@@ -328,7 +342,6 @@ PHASE 4 — NPC system (first pass) + inventory redesign.
 
 Remaining Phase 4 work:
 - Accessory slot (apply Edric's Chain effect)
-- Inventory/equipment screen redesign (Dark Souls style, replaces 3-tab Tab menu)
 - Gold in abandoned campsites
 
 ───────────────────────────────────────────────

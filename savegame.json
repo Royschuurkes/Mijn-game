@@ -1,27 +1,40 @@
 {
   "main_hand": "sword",
-  "off_hand": null,
+  "off_hand": "wooden_shield",
   "inventory_weapons": [
     "sword"
   ],
-  "inventory_shields": [],
-  "highest_floor": 0,
+  "inventory_shields": [
+    "wooden_shield"
+  ],
+  "highest_floor": 2,
   "items": [
     "health_potion",
     "fire_potion"
   ],
   "item_charges": {
-    "health_potion": 2,
-    "fire_potion": 2
+    "health_potion": 3,
+    "fire_potion": 0
   },
   "active_item_slot": 0,
-  "exp": 45,
-  "gold": 0,
-  "npcs_rescued": [],
+  "exp": 1810,
+  "gold": 155,
+  "npcs_rescued": [
+    "edric"
+  ],
   "npcs_killed": [],
-  "weapon_upgrades": {},
+  "weapon_upgrades": {
+    "sword": 1
+  },
   "active_effects": {
     "invis": 0,
-    "fire_potion": 0
-  }
+    "fire_potion": 82
+  },
+  "hotbar": [
+    "health_potion",
+    "fire_potion",
+    null,
+    null,
+    null
+  ]
 }

@@ -5,6 +5,7 @@ from constants import *
 from weapons import get_weapon, get_shield, combo_step_data, combo_length, is_finisher
 from enemy_defs import get_enemy
 from boss_defs import get_boss
+from sprite_animator import FRAME_W, FRAME_H
 
 
 def normalize(x, y):
@@ -102,6 +103,12 @@ class Player:
         self.move_dy = 0.0
 
         self.tick = 0
+
+        # Sprite animator
+        import os
+        from sprite_animator import SpriteAnimator
+        _sheet = os.path.join(os.path.dirname(__file__), "sprites", "player.png")
+        self.animator = SpriteAnimator(_sheet, scale=3) if os.path.exists(_sheet) else None
 
     # ── Properties ────────────────────────────────────────────────────────────
     @property
@@ -648,6 +655,31 @@ class Player:
         return hits
 
     # ── Drawing ───────────────────────────────────────────────────────────────
+    def _update_animator_state(self):
+        """Map current player game-state to sprite animation state."""
+        if self.animator is None:
+            return
+        if not self.alive:
+            self.animator.set_state("death")
+            return
+        if self.flinch_timer > 0:
+            self.animator.set_state("hurt")
+            return
+        if self.dodge_timer > 0 or self.is_charging:
+            self.animator.set_state("dash")
+            return
+        if self.combo_timer > 0:
+            step = self.combo_step
+            if step <= 1:
+                self.animator.set_state("attack_1")
+            elif step == 2:
+                self.animator.set_state("attack_2")
+            else:
+                self.animator.set_state("attack_3")
+            return
+        moving = abs(self.move_dx) > 0.1 or abs(self.move_dy) > 0.1
+        self.animator.set_state("walk" if moving else "idle")
+
     def draw(self, surface, cam_x, cam_y, block):
         sx = int(self.x - cam_x); sy = int(self.y - cam_y); r = 15
         rw   = max(6, int(r * self.scale_x))
@@ -659,18 +691,35 @@ class Player:
         knip       = self.flinch_timer > 0 and (self.flinch_timer // 4) % 2 == 0
         guard_knip = self.guard_break_timer > 0 and (self.guard_break_timer // 3) % 2 == 0
 
+        # Shadow
         pygame.draw.ellipse(surface, C_SHADOW, (sx - rw + 4, sy + rh_s - 4, rw * 2, rh_s))
 
-        if self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
-            kl = (255, 255, 255)
-        elif guard_knip:
-            kl = (255, 200, 50)
-        else:
-            kl = (220, 60, 60) if knip else (C_PLAYER_DODGE if self.dodge_timer > 0 else C_PLAYER)
+        if self.animator is not None:
+            # ── Sprite body ───────────────────────────────────────────────────
+            self._update_animator_state()
+            facing_deg = math.degrees(math.atan2(self.fy, self.fx))
+            self.animator.update(facing_deg)
 
-        pygame.draw.ellipse(surface, kl, (sx - rw, sy - rh_s, rw * 2, rh_s * 2))
-        pygame.draw.circle(surface, C_EYE,
-            (int(sx + self.fx * 9), int(sy + self.fy * 9)), 5)
+            # Hit flash: tint white by drawing a white copy at low alpha
+            self.animator.draw(surface, sx, sy)
+            if self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
+                flash = pygame.Surface((FRAME_W * self.animator.scale,
+                                        FRAME_H * self.animator.scale), pygame.SRCALPHA)
+                flash.fill((255, 255, 255, 160))
+                w, h = flash.get_size()
+                surface.blit(flash, (sx - w // 2, sy - h // 2),
+                             special_flags=pygame.BLEND_RGBA_MULT)
+        else:
+            # ── Fallback: old ellipse body ────────────────────────────────────
+            if self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
+                kl = (255, 255, 255)
+            elif guard_knip:
+                kl = (255, 200, 50)
+            else:
+                kl = (220, 60, 60) if knip else (C_PLAYER_DODGE if self.dodge_timer > 0 else C_PLAYER)
+            pygame.draw.ellipse(surface, kl, (sx - rw, sy - rh_s, rw * 2, rh_s * 2))
+            pygame.draw.circle(surface, C_EYE,
+                (int(sx + self.fx * 9), int(sy + self.fy * 9)), 5)
 
         # Finisher charge glow
         fw = self.finisher_windup
@@ -838,6 +887,9 @@ class Enemy:
         self.wolf_dash_dir_x = 0.0; self.wolf_dash_dir_y = 0.0
         self.wolf_glow       = 0.0
         self.wolf_hit_player = False
+        # Randomise initial cooldown so wolves in a pack don't all charge simultaneously
+        if self.edef.get("ai") == "wolf":
+            self.attack_cooldown = random.randint(0, self.edef.get("recovery_frames", 100))
 
         # Ranged state
         self.aim_timer   = 0
@@ -991,9 +1043,10 @@ class Enemy:
                               self.y - self.wolf_dash_dir_y * 40,
                               WOLF_DAMAGE)
                 if self.wolf_timer == 0:
+                    jitter = random.randint(0, 75)
                     self.wolf_state      = "recovery"
-                    self.wolf_timer      = WOLF_REST_T
-                    self.attack_cooldown = WOLF_REST_T
+                    self.wolf_timer      = WOLF_REST_T + jitter
+                    self.attack_cooldown = WOLF_REST_T + jitter
                     self.scale_x = 1.4; self.scale_y = 0.7
 
             elif self.wolf_state == "recovery":
@@ -1341,12 +1394,14 @@ class Boss:
             self.scale_x = lerp(self.scale_x, 0.7,  0.12)
             self.scale_y = lerp(self.scale_y, 1.45, 0.12)
             if self.state_timer == 0:
+                self.combo_hit_index = 0
+                lunge_spd = ma.get("lunge_speeds", [6.5])[0]
                 self.state        = "melee_attack"
                 self.state_timer  = ma["frames"]
                 self.anim_timer   = ma["frames"]
                 self.scale_x      = 1.6; self.scale_y = 0.5
-                self.lunge_dx     = self.fx * 6.5
-                self.lunge_dy     = self.fy * 6.5
+                self.lunge_dx     = self.fx * lunge_spd
+                self.lunge_dy     = self.fy * lunge_spd
                 self.lunge_frames = 10
                 if player_flinch_cd <= 0 and dist < ma["reach"] + 50:
                     attack = ("melee", self.x, self.y,
@@ -1360,10 +1415,36 @@ class Boss:
                 self.lunge_dy    *= 0.75
                 self.lunge_frames -= 1
             if self.state_timer == 0:
-                cd_mult = 1.0
-                self.state       = "recovery"
-                self.state_timer = ma["recovery"]
-                self.attack_cooldown = int(ma["cooldown"] * cd_mult)
+                combo_hits = ma.get("combo_hits", 1)
+                if getattr(self, "combo_hit_index", 0) < combo_hits - 1:
+                    self.state       = "melee_combo_gap"
+                    self.state_timer = ma.get("combo_gap", 10)
+                else:
+                    self.state           = "recovery"
+                    self.state_timer     = ma["recovery"]
+                    self.attack_cooldown = ma["cooldown"]
+
+        elif self.state == "melee_combo_gap":
+            ma = self._atk["melee"]
+            # Drift licht naar voren tussen hits
+            self._move(self.fx * 2.0, self.fy * 2.0, is_blocked)
+            self.scale_x = lerp(self.scale_x, 1.0, 0.2)
+            self.scale_y = lerp(self.scale_y, 1.0, 0.2)
+            if self.state_timer == 0:
+                self.combo_hit_index = getattr(self, "combo_hit_index", 0) + 1
+                lunge_speeds = ma.get("lunge_speeds", [6.5, 9.0, 12.0])
+                idx       = min(self.combo_hit_index, len(lunge_speeds) - 1)
+                lunge_spd = lunge_speeds[idx]
+                self.state        = "melee_attack"
+                self.state_timer  = ma["frames"]
+                self.anim_timer   = ma["frames"]
+                self.scale_x      = 1.6; self.scale_y = 0.5
+                self.lunge_dx     = self.fx * lunge_spd
+                self.lunge_dy     = self.fy * lunge_spd
+                self.lunge_frames = int(10 + self.combo_hit_index * 3)
+                if player_flinch_cd <= 0 and dist < ma["reach"] + 70:
+                    attack = ("melee", self.x, self.y,
+                              ma["damage"] * self.damage_mult)
 
         elif self.state == "charge_windup":
             ca = self._atk["charge"]
@@ -1413,7 +1494,8 @@ class Boss:
                 self.scale_x = 2.0; self.scale_y = 0.3
                 self._stamp_warn_prog = 0.0
                 self.shockwave_rings = [{"x": self.x, "y": self.y, "r": 0,
-                                         "max_r": sa["max_radius"], "alpha": 220}]
+                                         "max_r": sa["max_radius"], "alpha": 220,
+                                         "hit_player": False}]
 
         elif self.state == "stamp_active":
             sa = self._atk["stamp"]
@@ -1500,8 +1582,9 @@ class Boss:
         self._start_melee()
 
     def _start_melee(self):
-        self.state       = "melee_windup"
-        self.state_timer = int(self._atk["melee"]["windup"] * self._windup_mult())
+        self.state           = "melee_windup"
+        self.state_timer     = int(self._atk["melee"]["windup"] * self._windup_mult())
+        self.combo_hit_index = 0
 
     def _start_charge(self):
         self.state       = "charge_windup"

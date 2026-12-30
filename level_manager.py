@@ -195,11 +195,20 @@ def generate_floor_graph(floor_num, npc_key=None):
 
 class LevelManager:
     def __init__(self):
-        self.floor_num = 1
-        self.room_type = "combat"
+        self.floor_num        = 1
+        self.room_type        = "combat"
+        self._floor_item_used = False
 
     def next_floor(self):
-        self.floor_num += 1
+        self.floor_num        += 1
+        self._floor_item_used  = False
+
+    def claim_floor_item(self):
+        """Returns True and marks the floor item as taken. Returns False if already taken."""
+        if self._floor_item_used:
+            return False
+        self._floor_item_used = True
+        return True
 
     @property
     def is_rest(self):   return self.room_type == "rest"

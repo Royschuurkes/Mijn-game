@@ -26,29 +26,32 @@ BOSSES = {
         # Attacks
         "attacks": {
             "melee": {
-                "windup":   30,
-                "frames":   20,
-                "cooldown": 70,          # snelle jab, korte cooldown
-                "damage":   35.0,
-                "reach":    120,
-                "recovery": 30,          # kort punish window (1-2 hits)
+                "windup":       30,
+                "frames":       16,
+                "cooldown":     160,     # meer tijd tussen combo's
+                "damage":       22.0,    # per hit — 3-hit combo (max 66 totaal)
+                "reach":        120,
+                "recovery":     35,
+                "combo_hits":   3,
+                "combo_gap":    10,      # frames pauze tussen hits
+                "lunge_speeds": [6.5, 9.0, 12.0],  # escalerende lunge per hit
             },
             "charge": {
                 "windup":     38,
                 "duration":   22,
-                "cooldown":   120,       # gemiddelde cooldown
+                "cooldown":   120,
                 "damage":     28.0,
                 "speed":      DODGE_SPEED * 2.2,
-                "recovery":   45,        # gemiddeld punish (2-3 hits)
+                "recovery":   45,
             },
             "stamp": {
-                "windup":     30,
+                "windup":     75,        # trager, meer telegraph
                 "active":     10,
-                "cooldown":   180,       # langere cooldown
-                "damage":     30.0,
-                "max_radius": 180,
-                "ring_speed": 4.5,
-                "recovery":   55,        # groot punish window (3 hits)
+                "cooldown":   200,
+                "damage":     65.0,      # hard gestraft als je er in staat
+                "max_radius": 200,
+                "ring_speed": 3.5,       # langzamer expanderende ring
+                "recovery":   60,
             },
             "jump": {
                 "windup":       30,      # crouch before jumping
@@ -61,12 +64,12 @@ BOSSES = {
             },
         },
 
-        # Attack selection weights (checked in order)
+        # Attack selection weights (checked in order, first match wins)
         "attack_priority": [
+            {"attack": "stamp",  "min_range": 60,  "weight": 0.45},
+            {"attack": "charge", "min_range": 60,  "weight": 0.50},
             {"attack": "jump",   "min_range": 120, "weight": 0.35},
-            {"attack": "stamp",  "min_range": 180, "weight": 0.4},
-            {"attack": "charge", "min_range": 130, "weight": 0.45},
-            {"attack": "melee",  "min_range": 0,   "weight": 1.0},
+            {"attack": "melee",  "min_range": 0,   "weight": 0.70},
         ],
     },
 }

@@ -106,8 +106,8 @@ def pick_items(n=3, existing_items=None, existing_charges=None):
     for key, item in ITEMS.items():
         if "rarity" not in item:
             continue  # keys and special items are never randomly dropped
-        if item["type"] == "passive" and key in existing_items:
-            continue
+        if item["type"] != "active":
+            continue  # only active items (potions) drop in the world
         weight = RARITY_WEIGHT[item["rarity"]]
         pool.extend([key] * weight)
 
