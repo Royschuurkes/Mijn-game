@@ -1176,6 +1176,14 @@ class Enemy:
     # ── Drawing ───────────────────────────────────────────────────────────────
     SPRITES = {"wolf": "wolf", "ranged": "archer", "melee": "swordsman", "iron_warden": "warden"}
 
+    def corpse(self):
+        """Body that stays behind when this enemy dies."""
+        sword = None
+        if self.edef["ai"] == "melee":
+            sword = "heavy" if self.type == "iron_warden" else "light"
+        return graphics.Corpse(self.SPRITES.get(self.type, "swordsman"), self.x, self.y, self.fx, self.fy,
+                               (self.flinch_dx * 0.5, self.flinch_dy * 0.5), sword)
+
     def _sprite_frame(self):
         """Pick the sprite frame that belongs to the current AI state."""
         who   = self.SPRITES.get(self.type, "swordsman")
@@ -1185,7 +1193,8 @@ class Enemy:
 
         if who == "wolf":
             if self.sleeping:                 anim, index = "sleep", ticks // 420
-            elif self.wolf_state == "windup": anim = "crouch"
+            elif self.flinch_timer > 0:       anim = "hurt"
+            elif self.wolf_state == "windup": anim, index = "crouch", ticks // 70
             elif self.wolf_state == "dash":   anim = "leap"
         elif self.flinch_timer > 0:
             anim = "hurt"
@@ -1199,12 +1208,14 @@ class Enemy:
     def _swing_angle(self):
         """Sword angle relative to facing during a melee attack."""
         prog = 1.0 - self.anim_timer / self.edef.get("anim_frames", 20)
-        return -50 + ease_in_out(max(0.0, prog)) * 100
+        # The hit lands on the first frame, so the blade starts fast and then slows down
+        return -85 + (1 - (1 - max(0.0, prog)) ** 3) * 170
 
     def draw(self, surface, cam_x, cam_y):
         sx = int(self.x - cam_x); sy = int(self.y - cam_y)
         r  = self.radius
-        head = sy - r - 26                  # top of the sprite, for health bar and effects
+        heavy = self.type == "iron_warden"
+        head  = sy - r - (36 if heavy else 26)    # top of the sprite, for health bar and effects
 
         glow = None
         if self.flinch_timer > 0 and (self.flinch_timer // 4) % 2 == 0:
@@ -1224,12 +1235,11 @@ class Enemy:
 
         if self.edef["ai"] == "melee":
             fh = math.degrees(math.atan2(self.fy, self.fx))
-            if self.anim_timer > 0:     angle, reach = fh + self._swing_angle(), 42
-            elif self.windup_timer > 0: angle, reach = fh + 160, 22
-            else:                       angle, reach = fh + 35, 25
+            if self.anim_timer > 0: angle, reach = fh + self._swing_angle(), 54 if heavy else 44
+            else:                   angle, reach = fh + 35, 48 if heavy else 25
             a   = math.radians(angle)
             end = (sx + math.cos(a) * reach, sy + math.sin(a) * reach)
-            graphics.draw_sword(surface, (sx, sy), end)
+            graphics.draw_sword(surface, (sx, sy), end, heavy=heavy)
             if end[1] < sy - 4:
                 draw_body()
 
@@ -1273,7 +1283,7 @@ class Enemy:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  BOSS  —  The Forest Knight
+#  BOSS  —  The Ancient Bear
 # ══════════════════════════════════════════════════════════════════════════════
 
 class Boss:
@@ -1311,11 +1321,15 @@ class Boss:
         self.jump_height   = 0.0   # visual height (0 = ground)
         self.jump_landed   = False
 
-        self.glow           = 0.0
-
         self.aggro     = True
         self.group_id  = 0
         self.burning_timer = 0; self.burning_tick = 0
+
+        # Sprite animation
+        self.walker   = graphics.Walker(self.x, self.y)
+        self.look     = math.pi / 2     # direction the sprite faces, turns with some weight
+        self.art_tick = 0
+        graphics.preload("bear")
 
         # Cache attack data for quick access
         self._atk = self.bdef["attacks"]
@@ -1365,7 +1379,6 @@ class Boss:
 
         self.scale_x = lerp(self.scale_x, 1.0, 0.1)
         self.scale_y = lerp(self.scale_y, 1.0, 0.1)
-        self.glow    = lerp(self.glow, 0.0, 0.05)
 
         bd     = self.bdef
         spd    = bd["speed"]
@@ -1611,220 +1624,108 @@ class Boss:
                    for ox in (-r, 0, r) for oy in (-r, 0, r)):
             self.y = ny
 
-    def draw(self, surface, cam_x, cam_y):
-        sx   = int(self.x - cam_x); sy = int(self.y - cam_y)
-        r    = self.radius
-        rw   = int(r * self.scale_x); rh = int(r * self.scale_y)
-        rh_s = max(1, rh)
+    # ── Drawing ───────────────────────────────────────────────────────────────
+    def corpse(self):
+        return graphics.Corpse("bear", self.x, self.y, math.cos(self.look), math.sin(self.look), stays=True)
 
-        # ── Jump shadow at target ──────────────────────────────────
+    def _turn(self):
+        """Turn the sprite. A heavy animal does not spin around while it strikes, lands or lies stunned."""
+        if self.state in ("melee_attack", "stamp_active", "jump_land"):
+            return
+        target, speed = math.atan2(self.fy, self.fx), 0.10
+        if self.state in ("charge_windup", "charge") and (self.charge_dx or self.charge_dy):
+            target, speed = math.atan2(self.charge_dy, self.charge_dx), 0.25
+        elif self.state == "jump_air":
+            target = math.atan2(self.jump_target_y - self.jump_origin_y, self.jump_target_x - self.jump_origin_x)
+            speed  = 0.25
+        diff = (target - self.look + math.pi) % math.tau - math.pi
+        self.look += max(-speed, min(speed, diff))
+
+    def _sprite_frame(self):
+        """Pick the sprite frame that belongs to the current attack."""
+        self.walker.update(self.x, self.y)
+        self.art_tick += 1
+        t     = self.art_tick
+        state = self.state
+        atk   = self._atk
+        def prog(total): return max(0.0, min(0.999, 1.0 - self.state_timer / max(1, total)))
+        swipe = "swipe_l" if getattr(self, "combo_hit_index", 0) % 2 else "swipe_r"
+
+        if state == "melee_windup":      anim, i = "windup", prog(atk["melee"]["windup"]) * 3
+        elif state == "melee_attack":    anim, i = swipe, min(4, prog(atk["melee"]["frames"]) * 7)
+        elif state == "melee_combo_gap": anim, i = swipe, 4
+        elif state == "charge_windup":   anim, i = "scrape", t // 5
+        elif state == "charge":          anim, i = "charge", t // 3
+        elif state == "stamp_windup":    anim, i = "rear", min(3, prog(atk["stamp"]["windup"]) * 5)
+        elif state == "stamp_active":    anim, i = "slam", 0
+        elif state == "jump_windup":     anim, i = "jump", 0
+        elif state == "jump_air":        anim, i = "jump", 1 + prog(atk["jump"]["airtime"]) * 3
+        elif state == "jump_land":
+            anim, i = ("slam", 0) if prog(atk["jump"]["stun_duration"]) < 0.15 else ("stun", t // 9)
+        elif self.shockwave_rings:       anim, i = "slam", 1
+        elif self.walker.walking:        anim, i = "walk", self.walker.phase
+        else:                            anim, i = "idle", t // 14
+        return graphics.frame("bear", anim, i, math.cos(self.look), math.sin(self.look))
+
+    def draw_ground_effects(self, surface, cam_x, cam_y):
+        """Warnings and shockwaves: under every character, at exactly the size that hits."""
+        sx, sy = int(self.x - cam_x), int(self.y - cam_y)
         if self.state in ("jump_windup", "jump_air"):
-            ja  = self._atk["jump"]
-            tsx = int(self.jump_target_x - cam_x)
-            tsy = int(self.jump_target_y - cam_y)
-            if self.state == "jump_windup":
-                # Small pulsing indicator during windup
-                prog = 1.0 - self.state_timer / max(1, int(ja["windup"] * self._windup_mult()))
-                sr   = int(ja["land_radius"] * 0.3 * prog)
-                alpha = int(60 + prog * 80)
-            else:
-                # Growing shadow during airtime
-                prog  = 1.0 - self.state_timer / max(1, ja["airtime"])
-                sr    = int(ja["land_radius"] * (0.3 + 0.7 * prog))
-                alpha = int(80 + prog * 140)
-            if sr > 2:
-                ss = pygame.Surface((sr * 2 + 4, sr * 2 + 4), pygame.SRCALPHA)
-                pygame.draw.ellipse(ss, (200, 50, 30, alpha),
-                                    (2, sr // 2 + 2, sr * 2, sr))
-                # Danger ring
-                pygame.draw.ellipse(ss, (255, 80, 40, min(255, alpha + 40)),
-                                    (2, sr // 2 + 2, sr * 2, sr), 3)
-                surface.blit(ss, (tsx - sr - 2, tsy - sr // 2 - 2))
-
-        # ── Stunned stars during jump_land ─────────────────────────
-        if self.state == "jump_land":
-            ja = self._atk["jump"]
-            stun_prog = self.state_timer / max(1, ja["stun_duration"])
-            for i in range(3):
-                angle = pygame.time.get_ticks() * 0.005 + i * (math.pi * 2 / 3)
-                star_x = int(sx + math.cos(angle) * (r + 10))
-                star_y = int(sy - rh_s - 8 + math.sin(angle * 1.5) * 6)
-                star_a = int(200 * stun_prog)
-                if star_a > 10:
-                    pygame.draw.circle(surface, (255, 255, 100), (star_x, star_y), 4)
-                    pygame.draw.circle(surface, (255, 200, 50), (star_x, star_y), 2)
-
+            ja    = self._atk["jump"]
+            total = ja["windup"] + ja["airtime"]
+            left  = self.state_timer + (ja["airtime"] if self.state == "jump_windup" else 0)
+            graphics.draw_danger_circle(surface, int(self.jump_target_x - cam_x), int(self.jump_target_y - cam_y),
+                                        ja["land_radius"], 1.0 - left / total)
+        elif self.state == "charge_windup":
+            ca     = self._atk["charge"]
+            locked = bool(self.charge_dx or self.charge_dy)
+            dx, dy = normalize(self.charge_dx, self.charge_dy) if locked else (self.fx, self.fy)
+            graphics.draw_danger_lane(surface, sx, sy, dx, dy, ca["speed"] * ca["duration"], self.radius,
+                                      1.0 - self.state_timer / max(1, self._charge_windup_frames()), locked)
+        elif self.state == "stamp_windup":
+            graphics.draw_danger_circle(surface, sx, sy, self._atk["stamp"]["max_radius"],
+                                        getattr(self, "_stamp_warn_prog", 0.0))
         for ring in self.shockwave_rings:
-            rx = int(ring["x"] - cam_x); ry = int(ring["y"] - cam_y)
-            if ring["alpha"] > 5:
-                rs = pygame.Surface((int(ring["r"]) * 2 + 4, int(ring["r"]) * 2 + 4),
-                                    pygame.SRCALPHA)
-                pygame.draw.circle(rs, (255, 200, 50, ring["alpha"]),
-                                   (int(ring["r"]) + 2, int(ring["r"]) + 2),
-                                   int(ring["r"]), 4)
-                surface.blit(rs, (rx - int(ring["r"]) - 2, ry - int(ring["r"]) - 2))
+            t = ring["r"] / ring["max_r"]       # the blow hits the whole circle at once, so the wave is fast
+            if t < 0.4:
+                graphics.draw_shockwave(surface, int(ring["x"] - cam_x), int(ring["y"] - cam_y),
+                                        ring["max_r"] * min(1.0, 0.25 + t * 4), int(235 * (1 - t / 0.4)))
 
-        if self.state == "charge_windup":
-            windup_total = self._charge_windup_frames()
-            prog     = 1.0 - self.state_timer / max(1, windup_total)
-            line_len = int(180 * prog + 40)
-            alpha    = int(60 + prog * 195)
-            ex    = int(sx + self.fx * line_len)
-            ey    = int(sy + self.fy * line_len)
-            cs    = pygame.Surface((surface.get_width(), surface.get_height()),
-                                   pygame.SRCALPHA)
-            # Wide danger zone stripe
-            perp_x = -self.fy; perp_y = self.fx
-            stripe_w = int(18 + prog * 14)  # grows wider
-            pts = [
-                (int(sx + perp_x * stripe_w), int(sy + perp_y * stripe_w)),
-                (int(sx - perp_x * stripe_w), int(sy - perp_y * stripe_w)),
-                (int(ex - perp_x * stripe_w), int(ey - perp_y * stripe_w)),
-                (int(ex + perp_x * stripe_w), int(ey + perp_y * stripe_w)),
-            ]
-            pygame.draw.polygon(cs, (255, 40, 10, int(alpha * 0.3)), pts)
-            # Center line
-            pygame.draw.line(cs, (255, 60, 20, alpha), (sx, sy), (ex, ey), 5)
-            # Arrow tip
-            ap = -self.fy * 10; bp = self.fx * 10
-            tip = (ex, ey)
-            left  = (int(ex - self.fx * 22 + ap), int(ey - self.fy * 22 + bp))
-            right = (int(ex - self.fx * 22 - ap), int(ey - self.fy * 22 - bp))
-            pygame.draw.polygon(cs, (255, 80, 20, alpha), [tip, left, right])
-            surface.blit(cs, (0, 0))
-
-        if self.state == "stamp_windup":
-            sa   = self._atk["stamp"]
-            prog = getattr(self, '_stamp_warn_prog', 0.0)
-            # Growing warning circle on ground
-            warn_r = int(sa["max_radius"] * prog)
-            if warn_r > 4:
-                alpha_w = int(40 + prog * 100)
-                ws = pygame.Surface((warn_r * 2 + 4, warn_r * 2 + 4), pygame.SRCALPHA)
-                pygame.draw.circle(ws, (255, 180, 30, alpha_w),
-                                   (warn_r + 2, warn_r + 2), warn_r)
-                pygame.draw.circle(ws, (255, 80, 20, min(255, alpha_w + 60)),
-                                   (warn_r + 2, warn_r + 2), warn_r, 3)
-                surface.blit(ws, (sx - warn_r - 2, sy - warn_r - 2))
-
-        # Apply jump height offset for airborne boss
+    def draw(self, surface, cam_x, cam_y):
+        sx, sy  = int(self.x - cam_x), int(self.y - cam_y)
+        r       = self.radius
         body_sy = sy - int(self.jump_height)
+        self._turn()
 
-        if self.glow > 0.05:
-            glow_r = int(r * 1.8 + self.glow * 20)
-            ga     = int(self.glow * 140)
-            gs     = pygame.Surface((glow_r * 2 + 4, glow_r * 2 + 4), pygame.SRCALPHA)
-            pygame.draw.circle(gs, (200, 40, 20, ga), (glow_r + 2, glow_r + 2), glow_r)
-            surface.blit(gs, (sx - glow_r - 2, body_sy - glow_r - 2))
+        glow = None
+        if self.hit_stop > 0:
+            glow = (70, 70, 70)
+        elif self.state == "melee_windup":      # fur flares up before a swipe
+            p    = 1.0 - self.state_timer / max(1, self._atk["melee"]["windup"])
+            glow = (int(90 * p), int(24 * p), 0)
 
-        # Shadow stays on ground, body goes up
-        shadow_scale = max(0.3, 1.0 - self.jump_height / 150.0)
-        shadow_rw = int(rw * shadow_scale)
-        pygame.draw.ellipse(surface, C_SHADOW,
-                            (sx - shadow_rw + 4, sy + rh_s - 4, shadow_rw * 2, rh_s))
+        graphics.draw_shadow(surface, sx, sy, int((r + 14) * max(0.45, 1.0 - self.jump_height / 200)))
+        graphics.draw_sprite(surface, self._sprite_frame(), sx, body_sy, self.scale_x, self.scale_y, glow, squash=0.15)
 
-        kl = self.bdef["color_p1"]
-        if self.flinch_timer > 0 and (self.flinch_timer // 4) % 2 == 0:
-            kl = (220, 220, 220)
-        # Bear body — slightly wider than tall for bulk
-        pygame.draw.ellipse(surface, kl, (sx - rw, body_sy - rh_s, rw * 2, rh_s * 2))
-        pygame.draw.ellipse(surface, (200, 180, 150),
-                            (sx - rw, body_sy - rh_s, rw * 2, rh_s * 2), 3)
-        # Bear ears
-        ear_kl  = kl
-        ear_off = int(rw * 0.65)
-        for ex_off in (-ear_off, ear_off):
-            pygame.draw.circle(surface, ear_kl,  (sx + ex_off, body_sy - rh_s + 2), 7)
-            pygame.draw.circle(surface, (60, 30, 10), (sx + ex_off, body_sy - rh_s + 2), 4)
+        if self.state == "melee_attack":
+            prog = 1.0 - self.state_timer / self._atk["melee"]["frames"]
+            direction = 1 if getattr(self, "combo_hit_index", 0) % 2 else -1
+            graphics.draw_claw_slash(surface, sx, sy, math.degrees(self.look), prog, direction, 100)
+
+        if self.state == "jump_land":           # stunned: stars around the head
+            hx, hy = sx + math.cos(self.look) * 50, sy + math.sin(self.look) * 38 - 34
+            for i in range(3):
+                a = self.art_tick * 0.09 + i * math.tau / 3
+                x, y = int(hx + math.cos(a) * 24) // 2 * 2, int(hy + math.sin(a) * 9) // 2 * 2
+                surface.fill((255, 226, 110), (x - 1, y - 3, 2, 6))
+                surface.fill((255, 226, 110), (x - 3, y - 1, 6, 2))
 
         if self.burning_timer > 0:
             puls = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() * 0.015)
             br   = int(r * 1.4 + puls * 8)
-            ba   = int(120 + puls * 80)
             bs   = pygame.Surface((br * 2 + 4, br * 2 + 4), pygame.SRCALPHA)
-            pygame.draw.circle(bs, (255, int(80 + puls * 60), 0, ba), (br + 2, br + 2), br)
+            pygame.draw.circle(bs, (255, int(80 + puls * 60), 0, int(120 + puls * 80)), (br + 2, br + 2), br)
             surface.blit(bs, (sx - br - 2, body_sy - br - 2))
-
-        # Don't draw eye/sword while airborne (boss is a blur in the sky)
-        if self.state != "jump_air":
-            pygame.draw.circle(surface, self.bdef["color_eye"],
-                (int(sx + self.fx * int(r * 0.55)),
-                 int(body_sy + self.fy * int(r * 0.55))), 7)
-
-            fh = math.degrees(math.atan2(self.fy, self.fx))
-            if self.state == "melee_windup":
-                # Paw pulled back — windup tell with red glow
-                ma = self._atk["melee"]
-                windup_t = int(ma["windup"] * self._windup_mult())
-                prog = 1.0 - self.state_timer / max(1, windup_t)
-                # Paw retracts behind body
-                zh  = fh + 180 - prog * 40
-                rad = math.radians(zh)
-                plen = int(28 + prog * 12)
-                px = int(sx + math.cos(rad) * plen)
-                py = int(body_sy + math.sin(rad) * plen)
-                pygame.draw.circle(surface, kl, (px, py), 9)
-                pygame.draw.circle(surface, (60, 30, 10), (px, py), 9, 2)
-                # Claw tips
-                for ci in range(3):
-                    ca  = math.radians(zh - 25 + ci * 25)
-                    clx = int(px + math.cos(ca) * 10)
-                    cly = int(py + math.sin(ca) * 10)
-                    pygame.draw.circle(surface, (200, 180, 150), (clx, cly), 3)
-                # Red warning glow
-                gw_r = int(18 + prog * 22)
-                gw_a = int(40 + prog * 120)
-                gws  = pygame.Surface((gw_r * 2 + 4, gw_r * 2 + 4), pygame.SRCALPHA)
-                pygame.draw.circle(gws, (255, 50, 20, gw_a),
-                                   (gw_r + 2, gw_r + 2), gw_r)
-                surface.blit(gws, (sx - gw_r - 2, body_sy - gw_r - 2))
-            elif self.state == "melee_attack" and self.anim_timer > 0:
-                # Wide claw swipe with arc trail
-                ma    = self._atk["melee"]
-                t_raw = 1.0 - self.anim_timer / ma["frames"]
-                prog  = ease_in_out(t_raw)
-                zh    = fh - 80 + prog * 160
-                rad   = math.radians(zh)
-                plen  = 75
-                px    = int(sx + math.cos(rad) * plen)
-                py    = int(body_sy + math.sin(rad) * plen)
-                # Swoosh trail
-                trail_steps = 5
-                for ti in range(trail_steps):
-                    tp   = max(0.0, prog - (ti + 1) * 0.07)
-                    tzh  = fh - 80 + tp * 160
-                    trad = math.radians(tzh)
-                    ta   = int(130 - ti * 26)
-                    tlen = plen - ti * 5
-                    if ta > 0:
-                        ttx = int(sx + math.cos(trad) * tlen)
-                        tty = int(body_sy + math.sin(trad) * tlen)
-                        ts  = pygame.Surface((surface.get_width(), surface.get_height()),
-                                             pygame.SRCALPHA)
-                        pygame.draw.line(ts, (200, 150, 80, ta),
-                                         (sx, body_sy), (ttx, tty), max(2, 7 - ti))
-                        surface.blit(ts, (0, 0))
-                # Paw at tip of swipe
-                pygame.draw.circle(surface, kl, (px, py), 9)
-                for ci in range(3):
-                    ca  = math.radians(zh - 25 + ci * 25)
-                    clx = int(px + math.cos(ca) * 11)
-                    cly = int(py + math.sin(ca) * 11)
-                    pygame.draw.circle(surface, (220, 200, 170), (clx, cly), 3)
-            else:
-                # Idle paw resting forward
-                rh2 = math.radians(fh + 25)
-                px  = int(sx + math.cos(rh2) * 32)
-                py  = int(body_sy + math.sin(rh2) * 32)
-                pygame.draw.circle(surface, kl, (px, py), 8)
-                pygame.draw.circle(surface, (60, 30, 10), (px, py), 8, 2)
-
-        bw    = r * 4
-        ratio = max(0, self.hp / self.hp_max)
-        pygame.draw.rect(surface, (80, 20, 20),  (sx - bw//2, body_sy - r - 14, bw, 8))
-        kl_hp = (220, 60, 60)
-        pygame.draw.rect(surface, kl_hp, (sx - bw//2, body_sy - r - 14, int(bw * ratio), 8))
-        pygame.draw.rect(surface, (200, 180, 150), (sx - bw//2, body_sy - r - 14, bw, 8), 1)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1842,8 +1743,4 @@ class Arrow:
         return is_blocked(int(self.x // TILE), int(self.y // TILE))
 
     def draw(self, surface, cam_x, cam_y):
-        sx = int(self.x - cam_x); sy = int(self.y - cam_y)
-        ex = int(self.x + self.dx * 10 - cam_x)
-        ey = int(self.y + self.dy * 10 - cam_y)
-        pygame.draw.line(surface, C_ARROW, (sx, sy), (ex, ey), 3)
-        pygame.draw.circle(surface, (230, 190, 110), (sx, sy), 4)
+        graphics.draw_arrow(surface, int(self.x - cam_x), int(self.y - cam_y), self.dx, self.dy)

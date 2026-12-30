@@ -12,7 +12,6 @@ ENEMIES = {
         "aggro_range": 200,
         "kb_mult":     0.4,
         "exp":         15,       # knockback received multiplier
-        "color":       (160, 130, 60),  # base color (glow modifies it)
         "ai":          "wolf",
 
         # Wolf AI parameters
@@ -34,7 +33,6 @@ ENEMIES = {
         "exp":         12,
         "gold_chance": 0.20,
         "gold_range":  (2, 5),
-        "color":       None,       # uses C_MELEE constant
         "ai":          "melee",
 
         # Melee AI parameters
@@ -54,7 +52,6 @@ ENEMIES = {
         "exp":         18,
         "gold_chance": 0.20,
         "gold_range":  (2, 5),
-        "color":       None,       # uses C_RANGED constant
         "ai":          "ranged",
 
         # Ranged AI parameters
@@ -76,7 +73,6 @@ ENEMIES = {
         "gold_chance": 0,         # drops key instead
         "loot_item":   "rusted_key",
         "loot_armor":  "iron_helm",
-        "color":       (85, 95, 105),
         "ai":          "melee",
 
         # Melee AI parameters

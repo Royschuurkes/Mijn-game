@@ -7,12 +7,12 @@ import pygame
 
 import art_render
 import character
+import enemy_art
 from constants import SCREEN_H, SCREEN_W, TILE
 
 SPRITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sprites")
-FRAME  = 72                     # frame size on the sheet, in art pixels
+FRAME  = 72                     # frame size of the player sheet, in art pixels
 SCALE  = 2                      # screen pixels per art pixel
-GROUND = 46                     # ground line within a frame
 FEET   = 12                     # feet are this far below an entity's centre
 SQUASH = 0.4                    # how much of the squash & stretch the sprites show
 
@@ -52,10 +52,11 @@ def frame(who, anim, i, fx, fy):
     sheet = _sheet(f"{who}_{anim}")
     n   = art_render.DIRS
     d   = round(math.atan2(fy, fx) / (2 * math.pi) * n) % n
-    key = (who, anim, int(i) % (sheet.get_width() // FRAME), d)
+    f   = sheet.get_height() // n           # big creatures have bigger frames
+    key = (who, anim, int(i) % (sheet.get_width() // f), d)
     if key not in _cache:
-        part = sheet.subsurface((key[2] * FRAME, d * FRAME, FRAME, FRAME))
-        _cache[key] = pygame.transform.scale(part, (FRAME * SCALE, FRAME * SCALE))
+        part = sheet.subsurface((key[2] * f, d * f, f, f))
+        _cache[key] = pygame.transform.scale(part, (f * SCALE, f * SCALE))
     return _cache[key]
 
 
@@ -80,13 +81,24 @@ def preload_step():
 
 # ── Characters and weapons ───────────────────────────────────────────────────
 
-def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None):
+def frame_count(who, anim):
+    sheet = _sheet(f"{who}_{anim}")
+    return sheet.get_width() * art_render.DIRS // sheet.get_height()
+
+
+def preload(who):
+    """Load every sheet of an enemy, so its first attack does not stutter."""
+    for anim in enemy_art.ENEMIES[who][1]:
+        _sheet(f"{who}_{anim}")
+
+
+def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squash=SQUASH):
     if glow:
         img = img.copy()
         img.fill(glow, special_flags=pygame.BLEND_RGB_ADD)
-    w = h = FRAME * SCALE
-    ground = GROUND * SCALE
-    qx, qy = 1 + (scale_x - 1) * SQUASH, 1 + (scale_y - 1) * SQUASH
+    w, h   = img.get_size()
+    ground = h * art_render.GROUND
+    qx, qy = 1 + (scale_x - 1) * squash, 1 + (scale_y - 1) * squash
     if abs(qx - 1) > 0.03 or abs(qy - 1) > 0.03:
         w, h, ground = int(w * qx), int(h * qy), ground * qy
         img = pygame.transform.scale(img, (w, h))
@@ -99,8 +111,9 @@ def draw_shadow(surface, sx, sy, r):
     surface.blit(s, (sx - r, sy + FEET - r // 2))
 
 
-def draw_sword(surface, start, end, golden=False):
-    """Pixel sword from hand to tip; its length follows the real reach."""
+def draw_sword(surface, start, end, golden=False, heavy=False, lift=7):
+    """Pixel sword from hand to tip; its length follows the real reach. heavy = broad blade."""
+    wide = 1.4 if heavy else 0
     dx, dy = end[0] - start[0], end[1] - start[1]
     length = math.hypot(dx, dy) or 1
     dx /= length; dy /= length
@@ -115,14 +128,14 @@ def draw_sword(surface, start, end, golden=False):
         tip = length + (half > 1.5)
         pygame.draw.polygon(s, color, [at(10, half), at(length - 3, half), at(tip), at(length - 3, -half), at(10, -half)])
 
-    blade(2.4, OUTLINE)
-    pygame.draw.line(s, OUTLINE, at(10, 4), at(10, -4), 3)
-    blade(1.2, (236, 178, 60) if golden else (150, 164, 186))
+    blade(2.4 + wide, OUTLINE)
+    pygame.draw.line(s, OUTLINE, at(10, 4 + wide), at(10, -4 - wide), 3)
+    blade(1.2 + wide, (236, 178, 60) if golden else (150, 164, 186))
     pygame.draw.line(s, (255, 244, 170) if golden else (228, 238, 248), at(11), at(length - 1))
     pygame.draw.line(s, (98, 66, 46), at(6), at(9), 2)
-    pygame.draw.line(s, (206, 160, 78), at(10, 3), at(10, -3))
+    pygame.draw.line(s, (206, 160, 78), at(10, 3 + wide), at(10, -3 - wide))
     surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
-                 (start[0] - r * SCALE, start[1] - r * SCALE - 7))
+                 (start[0] - r * SCALE, start[1] - r * SCALE - lift))
 
 
 def draw_shield(surface, x, y, color, rim):
@@ -135,6 +148,117 @@ def draw_shield(surface, x, y, color, rim):
     pygame.draw.circle(s, (150, 164, 186), (9, 9), 2)       # iron boss
     s.set_at((8, 8), (228, 238, 248))
     surface.blit(pygame.transform.scale(s, (36, 36)), (x - 18, y - 26))
+
+
+def draw_arrow(surface, sx, sy, dx, dy):
+    """Arrow in flight; (sx, sy) is the point that hits."""
+    n = math.hypot(dx, dy) or 1
+    dx /= n; dy /= n
+    s = pygame.Surface((32, 32), pygame.SRCALPHA)
+    def at(back, side=0): return (round(16 - dx * back - dy * side), round(16 - dy * back + dx * side))
+    pygame.draw.line(s, OUTLINE, at(0), at(14), 3)
+    pygame.draw.line(s, (170, 124, 76), at(2), at(13))
+    for side in (-1, 1):
+        pygame.draw.line(s, (232, 224, 200), at(11), at(14, side * 2))
+    pygame.draw.line(s, (228, 238, 248), at(0), at(2))
+    surface.blit(pygame.transform.scale(s, (64, 64)), (sx - 32, sy - 32))
+
+
+# ── Warnings and shockwaves (drawn on the ground, in the same chunky pixels) ─
+
+def _danger_color(prog): return (255, int(150 - 90 * prog), 30)
+
+
+def draw_danger_circle(surface, sx, sy, r, prog):
+    """Zone that is about to be hit. The rim shows the real size, the fill shows how soon."""
+    n = max(4, int(r / SCALE))
+    s = pygame.Surface((n * 2 + 2, n * 2 + 2), pygame.SRCALPHA)
+    c = _danger_color(prog)
+    pygame.draw.circle(s, (*c, 26 + int(30 * prog)), (n, n), n)
+    pygame.draw.circle(s, (*c, 60 + int(60 * prog)), (n, n), int(n * prog))
+    pygame.draw.circle(s, (*c, 130 + int(110 * prog)), (n, n), n, 2)
+    surface.blit(pygame.transform.scale(s, (s.get_width() * SCALE, s.get_height() * SCALE)), (sx - n * SCALE, sy - n * SCALE))
+
+
+def draw_danger_lane(surface, sx, sy, dx, dy, length, half, prog, locked):
+    """Path of a charge. It fills up during the windup; arrows appear once the direction is fixed."""
+    n = int((length + half) / SCALE) + 2
+    s = pygame.Surface((n * 2, n * 2), pygame.SRCALPHA)
+    c = _danger_color(prog)
+    def at(along, side): return (n + (dx * along - dy * side) / SCALE, n + (dy * along + dx * side) / SCALE)
+    def quad(a, b): return [at(a, half), at(b, half), at(b, -half), at(a, -half)]
+    pygame.draw.polygon(s, (*c, 26 + int(30 * prog)), quad(0, length))
+    pygame.draw.polygon(s, (*c, 50 + int(60 * prog)), quad(0, length * prog))
+    for side in (-half, half):
+        pygame.draw.line(s, (*c, 130 + int(110 * prog)), at(0, side), at(length, side), 2)
+    if locked:
+        for a in range(70, int(length), 60):
+            pygame.draw.lines(s, (*c, 230), False, [at(a - 16, half * 0.5), at(a, 0), at(a - 16, -half * 0.5)], 3)
+    surface.blit(pygame.transform.scale(s, (n * 2 * SCALE, n * 2 * SCALE)), (sx - n * SCALE, sy - n * SCALE))
+
+
+def draw_shockwave(surface, sx, sy, r, alpha):
+    n = int(r / SCALE) + 4
+    s = pygame.Surface((n * 2, n * 2), pygame.SRCALPHA)
+    for dr, w, c in ((0, 5, (116, 92, 70)), (0, 3, (226, 196, 140)), (-7, 2, (150, 122, 90))):
+        if r / SCALE + dr > w:
+            pygame.draw.circle(s, (*c, alpha), (n, n), int(r / SCALE + dr), w)
+    surface.blit(pygame.transform.scale(s, (n * 2 * SCALE, n * 2 * SCALE)), (sx - n * SCALE, sy - n * SCALE))
+
+
+def draw_claw_slash(surface, sx, sy, facing, prog, direction, reach):
+    """Three claw marks along the arc of a swipe. facing in degrees, direction 1 or -1."""
+    n = reach // SCALE + 6
+    s = pygame.Surface((n * 2, n * 2), pygame.SRCALPHA)
+    head = -85 + 170 * min(1.0, prog * 1.25)
+    tail = max(-85, head - 95 * (1 - prog * 0.6))
+    fade = int(235 * (1 - max(0.0, prog - 0.55) / 0.45))
+    for k, rr in enumerate((reach, reach - 16, reach - 32)):
+        outer, inner = [], []
+        for i in range(13):
+            t = i / 12
+            a = math.radians(facing + direction * (tail + (head - tail) * t))
+            thick = 5.5 * math.sin(t * math.pi) ** 0.7 * (0.6 + 0.4 * t)
+            for pts, rad in ((outer, rr / SCALE), (inner, rr / SCALE - thick)):
+                pts.append((n + math.cos(a) * rad, n + math.sin(a) * rad))
+        pygame.draw.polygon(s, ((255, 240, 214), (240, 196, 140), (206, 128, 88))[k] + (fade,), outer + inner[::-1])
+    surface.blit(pygame.transform.scale(s, (n * 2 * SCALE, n * 2 * SCALE)), (sx - n * SCALE, sy - n * SCALE - 14))
+
+
+class Corpse:
+    """A defeated enemy: falls over, stays for a while and fades away. Only for show."""
+    STAY, FADE = 420, 60                                    # frames
+
+    def __init__(self, who, x, y, fx, fy, push=(0, 0), sword=None, stays=False):
+        self.who, self.x, self.y, self.fx, self.fy = who, x, y, fx, fy
+        self.push  = push
+        self.sword = sword                                  # None, "light" or "heavy"
+        self.stays = stays
+        self.tick  = 0
+
+    def update(self, is_blocked):
+        self.tick += 1
+        nx, ny = self.x + self.push[0], self.y + self.push[1]
+        if not is_blocked(int(nx // TILE), int(ny // TILE)):
+            self.x, self.y = nx, ny
+        self.push = (self.push[0] * 0.85, self.push[1] * 0.85)
+        return self.stays or self.tick < self.STAY + self.FADE
+
+    def draw(self, surface, cam_x, cam_y):
+        sx, sy = int(self.x - cam_x), int(self.y - cam_y)
+        speed  = 9 if self.who == "bear" else 4
+        img    = frame(self.who, "death", min(frame_count(self.who, "death") - 1, self.tick // speed), self.fx, self.fy)
+        fade   = 1.0 if self.stays else min(1.0, (self.STAY + self.FADE - self.tick) / self.FADE)
+        if self.tick < 5:
+            img = img.copy(); img.fill(WHITE_FLASH, special_flags=pygame.BLEND_RGB_ADD)
+        if fade < 1:
+            img = img.copy(); img.set_alpha(int(255 * fade))
+        elif self.sword:                                    # the weapon lands beside the body
+            a = math.atan2(self.fy, self.fx) + 1.9
+            x, y = sx + math.cos(a) * 14, sy + math.sin(a) * 10 + FEET
+            reach = 52 if self.sword == "heavy" else 42
+            draw_sword(surface, (x, y), (x + math.cos(a + 0.7) * reach, y + math.sin(a + 0.7) * reach * 0.7), heavy=self.sword == "heavy", lift=0)
+        draw_sprite(surface, img, sx, sy)
 
 
 def swing_frame(angle):

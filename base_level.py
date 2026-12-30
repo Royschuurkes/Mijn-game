@@ -133,6 +133,7 @@ class BaseLevel(EquipMenu):
 
         self.enemies            = []
         self.boss               = None
+        self.corpses            = []
         self.campfire_positions = []
         self.equip_menu_active  = False
         self.inv_cursor         = 0
@@ -411,6 +412,7 @@ class BaseLevel(EquipMenu):
                 sound.play("fountain")
 
     def _award_exp(self, enemy):
+        self.corpses.append(enemy.corpse())
         from effects import DamageNumber
         # ── EXP ────────────────────────────────────────────────────────
         exp = getattr(enemy, "exp_value", 10)
@@ -687,6 +689,7 @@ class BaseLevel(EquipMenu):
         self._update_enemies(block)
         self._update_arrows(block)
         self._update_boss(block)
+        self.corpses = [c for c in self.corpses if c.update(self.is_blocked)]
         self._check_room_clear()
         self._check_door_transition()
         self._check_fountain()
@@ -1160,6 +1163,11 @@ class BaseLevel(EquipMenu):
         self._draw_npc_room_objects(surface, cam_x, cam_y)
         self._draw_ground_items(surface, cam_x, cam_y)
         self.particles.draw(surface, cam_x, cam_y)
+
+        for corpse in self.corpses:
+            corpse.draw(surface, cam_x, cam_y)
+        if self.boss:
+            self.boss.draw_ground_effects(surface, cam_x, cam_y)
 
         # Sorted by depth: whoever stands lower on screen is in front
         queue = self._tall_objects(surface, cam_x, cam_y)

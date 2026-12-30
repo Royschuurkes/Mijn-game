@@ -14,6 +14,7 @@ import traceback
 import armor
 import art_render
 import character
+import enemy_art
 import pygame
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,10 +24,10 @@ W, H = 960, 640
 C_BG, C_PANEL, C_BORDER = (20, 22, 32), (32, 35, 48), (62, 68, 88)
 C_TEXT, C_DIM, C_GOLD = (226, 220, 200), (134, 136, 150), (228, 186, 92)
 C_GOOD, C_BAD = (150, 205, 130), (214, 112, 92)
-NAMES = {"player": "The Stranger", "archer": "Archer", "swordsman": "Swordsman", "warden": "Iron Warden", "wolf": "Wolf"}
+NAMES = {"player": "The Stranger", "bear": "The Ancient Bear", "archer": "Archer", "swordsman": "Swordsman", "warden": "Iron Warden", "wolf": "Wolf"}
 FPS = {"idle": 4, "walk": 10, "swing": 14, "death": 7, "sleep": 2, "aim": 4, "dash": 8, "block": 8}
 TIPS = ("Left/right arrow: turn", "Space: turn automatically", "Colours: top of art_render.py",
-        "Shapes: character.py   Effects: armor.py", "Saving a file shows it right away")
+        "Shapes: character.py, enemy_art.py", "Saving a file shows it right away")
 
 
 def read_save():
@@ -58,7 +59,11 @@ class Wardrobe:
     # ── Rendering: at most one layer per frame keeps the window responsive ───
     def clear(self):
         self.layers, self.images = {}, {}
-        self.others = art_render.frames()
+        self.others = {n: anims for n, (_, anims, _) in enemy_art.ENEMIES.items()}
+
+    def frame_size(self, who):
+        size = enemy_art.ENEMIES[who][2]
+        return size, size, size * art_render.GROUND
 
     def anims(self): return character.ANIMS if self.who == "player" else self.others[self.who]
     def parts(self): return tuple(character.layers_for(self.outfit)) if self.who == "player" else (None,)
@@ -72,14 +77,15 @@ class Wardrobe:
                 if part:
                     self.layers[k] = character.layer_frame(part, anim, i, d)
                 else:
-                    self.layers[k] = art_render.render_layer(self.others[who][anim][i], d * math.tau / art_render.DIRS)
+                    self.layers[k] = art_render.render_layer(enemy_art.frames(who, anim)[i], d * math.tau / art_render.DIRS,
+                                                             *self.frame_size(who))
                 return
         img = art_render.finish(*art_render.stack_layers([self.layers[(who, p, anim, i, d)] for p in parts]))
         self.images[key] = pygame.image.frombuffer(img.tobytes(), (img.shape[1], img.shape[0]), "RGBA").convert_alpha()
 
     # ── Live reload ──────────────────────────────────────────────────────────
     def file_stamps(self):
-        return [os.path.getmtime(os.path.join(HERE, n)) for n in ("art_render.py", "character.py", "armor.py")]
+        return [os.path.getmtime(os.path.join(HERE, n)) for n in ("art_render.py", "character.py", "enemy_art.py", "armor.py")]
 
     def report(self): self.error = traceback.format_exc().strip().splitlines()[-1]
 
@@ -92,7 +98,7 @@ class Wardrobe:
             return
         self.stamps = stamps
         try:
-            for module in (armor, art_render, character):
+            for module in (armor, art_render, character, enemy_art):
                 importlib.reload(module)
             self.clear()
             self.error = ""
@@ -141,9 +147,9 @@ class Wardrobe:
         self.text("Character", 24, 20, C_GOLD, self.title)
         for j, who in enumerate(["player", *self.others]):
             self.button(NAMES.get(who, who), 24, 62 + j * 36, 180, lambda who=who: self.pick_who(who), who == self.who)
-        self.text("Animation", 24, 262, C_GOLD, self.title)
+        self.text("Animation", 24, 288, C_GOLD, self.title)
         for j, anim in enumerate(self.anims()):
-            self.button(anim.capitalize(), 24, 304 + j * 36, 180, lambda anim=anim: self.pick_anim(anim), anim == self.anim)
+            self.button(anim.replace("_", " ").capitalize(), 24 + j % 2 * 92, 330 + j // 2 * 36, 88, lambda anim=anim: self.pick_anim(anim), anim == self.anim)
 
         # Large view
         view = pygame.Rect(228, 20, 432, 432)
@@ -159,9 +165,12 @@ class Wardrobe:
 
         # Eight sides at in-game size
         self.text("At in-game size:", 228, 462, C_DIM, self.small)
-        for j in range(8):
-            img = self.images.get(self.key(0, j * 2, "idle"))
-            if img: s.blit(pygame.transform.scale(img, (144, 144)), (228 + j * 54 - 45, 456))
+        step = 2 if self.who == "player" or self.frame_size(self.who)[0] <= 90 else 4   # big creatures: four sides
+        for j in range(0, art_render.DIRS, step):
+            img = self.images.get(self.key(0, j, "idle"))
+            if img:
+                img = pygame.transform.scale_by(img, 2)
+                s.blit(img, img.get_rect(midbottom=(228 + (j + step / 2) * 27, 600 + (img.get_width() - 144) // 3)))
 
         self.text("Equipment", 690, 20, C_GOLD, self.title)
         if self.who == "player":

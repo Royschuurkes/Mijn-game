@@ -13,9 +13,6 @@ BOSSES = {
         "speed":      1.6,
         "exp":        150,
         "gold_range": (30, 60),
-        "color_p1":   (95, 60, 30),
-        "color_p2":   (130, 40, 15),
-        "color_eye":  (220, 140, 20),
 
         # Phase 2
         "phase2_threshold":   0.5,     # HP ratio to trigger phase 2
