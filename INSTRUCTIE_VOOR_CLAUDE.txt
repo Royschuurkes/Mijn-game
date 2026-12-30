@@ -344,7 +344,17 @@ Remaining Phase 4 work:
 - Accessory slot (apply Edric's Chain effect)
 - Gold in abandoned campsites
 
-Parallel track: art (see ART DIRECTION). Later, together with Roy: more "oomph" in the combat.
+WHERE WE LEFT OFF (30 December 2026, branch nieuwe-art)
+
+Done: wardrobe, player, armor system, all of it built into the game, all enemies and the bear.
+Next, one step at a time; stop after each step so Roy can look at it:
+1. Edric and Corvin: sprites in the hub and in the cage in the forest
+2. Maps: finish the forest (fountain, chests, campfires, cage, portal), then the hub
+3. Together with Roy: more "oomph" in the combat. Known starting point: swordsmen and the
+   Warden deal damage on the first frame of their swing, so you cannot see the hit coming
+
+Open choices for Roy: the sword in the bear's back (does it fit the story?), and whether iron
+chests (8% per combat room) are common enough now that they are the main source of armor.
 
 ───────────────────────────────────────────────
 WHAT HAS BEEN DONE IN PHASE 1 (complete)
