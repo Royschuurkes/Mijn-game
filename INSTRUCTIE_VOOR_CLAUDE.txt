@@ -105,7 +105,7 @@ Movement:
 
 Combat, the basic melee kit (weapons.py). Left click = the combo of every weapon:
 - Dagger, short sword: one stab that keeps going. Right = rush: a dash that ends in a stab
-- Two of those (DUAL): stab, stab, cross that throws enemies far back, so that right catches up with
+- Two of those (DUAL): stab, stab, cross (from folded beside his head, open to both hips) that throws enemies far back, so that right catches up with
   them. Right = a leap with both points and four quick stabs, all from one click. Cannot block
 - Longsword: rise, cut, thrust. Right = block and parry. Special = whirlwind. Not for two hands
 - Hammer: right (hold) = charged blow, special = leap with earthquake. Cannot block

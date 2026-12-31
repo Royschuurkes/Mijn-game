@@ -813,8 +813,8 @@ class Player:
         m      = self.move
         length = reach(self._striking(), m)
         head, prog = self._heading()
-        if m["anim"] == "cross":                    # each blade hits, once it has come in from outside
-            if prog < 0.2:
+        if m["anim"] == "cross":                    # each blade hits, one after the other
+            if prog < 0.4:
                 return []
             if prog > 0.6 and not self._turn:
                 self.hit_ids, self._turn = set(), 1
@@ -960,7 +960,7 @@ class Player:
     def _cross(self, prog):
         """(angle, pitch) of the right blade in a cross cut; the left one mirrors it."""
         t = self._cross_time(prog)
-        return lerp(100, -62, t), lerp(52, -14, t)
+        return lerp(-75, 88, t), lerp(62, -16, t)
 
     def _blade_angles(self, yaw, pitch, exact):
         """What each hand does with its weapon: side -> (angle, pitch, exact)."""

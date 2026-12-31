@@ -256,15 +256,15 @@ def mirror(pose):
     if "to" in pose: out["to"] = mirror(pose["to"])
     return out
 
-# Two weapons: a leap behind both points, and a cut with both blades from outside to crosswise
+# Two weapons: a leap behind both points, and a cut with both blades: crossed beside his head, then open to both hips
 _CROUCH = dict(hands=((-5.5, 6.5, 14), (-5.5, -6.5, 14)), crouch=3.6, lean=.6, feet={1: (-4, 0), -1: (4, 0)})
 _SOAR   = dict(hands=((8, 3.8, 18), (8, -3.8, 18)), crouch=.6, lean=1.05, feet={1: (-6.5, 2.4), -1: (-2.5, 3.4)})
 _POUNCE = dict(hands=((9, 3.4, 15), (9, -3.4, 15)), crouch=3.4, lean=.95, feet={1: (7, 0), -1: (-7, 0)})
 POUNCE  = [dict(_CROUCH, to={}, t=.4), _CROUCH, dict(_SOAR, to=_CROUCH, t=.35), _SOAR, _POUNCE] + _settle(_POUNCE)
-_WIDE   = dict(hands=((-1.5, 9, 25), (-1.5, -9, 25)), crouch=.6, lean=-.35, feet={1: (-4, 0), -1: (3.5, 0)})
-_MEET   = dict(hands=((8.6, 3.4, 19), (8.6, -3.4, 20.5)), crouch=1.8, lean=.6, feet={1: (3, 1), -1: (-2, 0)})
-_CROSS  = dict(hands=((6.5, -5, 11), (7.5, 5, 13)), crouch=3, lean=.95, feet={1: (7, 0), -1: (-5.5, 0)})
-CROSS   = [dict(_WIDE, to={}, t=.45), _WIDE, _MEET, dict(_CROSS, to=_MEET, t=.35), _CROSS] + _settle(_CROSS)
+_FOLD  = dict(hands=((2.6, -6, 25.5), (3.8, 6, 24.5)), crouch=1.2, lean=-.3, feet={1: (-4, 0), -1: (3.5, 0)})
+_MEET  = dict(hands=((9.2, -1, 20.5), (9.6, 1, 19.5)), crouch=1.8, lean=.6, feet={1: (3, 1), -1: (-2, 0)})
+_OPEN  = dict(hands=((1, 9, 10.5), (1, -9, 10.5)), crouch=2.8, lean=.85, feet={1: (7, 0), -1: (-5.5, 0)})
+CROSS  = [dict(_FOLD, to={}, t=.45), _FOLD, _MEET, dict(_OPEN, to=_MEET, t=.3), _OPEN] + _settle(_OPEN)
 _LAND = dict(hands=((8, 1, 10.5), (5.4, .4, 12.4)), crouch=3.6, lean=1, feet={1: (7, 0), -1: (-6, 0)})
 CHOP = [dict(hands=((1, 4.4, 23), (2.4, 1.6, 21)), twist=.3, crouch=.8, feet={1: (-3, 0), -1: (3, 0)}),
         dict(hands=((-3.4, 3.4, 27.5), (-1.2, 1.4, 26)), twist=.35, crouch=1.6, lean=-.3, feet={1: (-5, 0), -1: (4, 0)}),
