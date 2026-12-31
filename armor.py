@@ -1,10 +1,11 @@
 # armor.py - All armor and what it does. Tweak the numbers here to balance.
 #
 # mods are multipliers: 1.0 = normal, 0 = free, 0.65 = 35% less.
-#   dodge_stamina   stamina per dodge          sprint_stamina  stamina while sprinting
-#   attack_stamina  stamina per attack         block_stamina   stamina per blocked hit
-#   stamina_regen   recovery speed             damage_taken    damage you receive
-#   dodge_speed     distance of your dodge     aggro           distance at which enemies see you
+#   dodge_refill    how fast slots return      dodge_speed     distance of your dodge
+#   block_stance    stance a block costs you   stance_gain     stance you get back from hits
+#   sprint_speed    how fast you sprint        damage_taken    damage you receive
+#   aggro           distance at which enemies see you
+# adds are added up: dodge_slots = extra dodge slots
 #
 # New piece: add it here AND draw it in character.py (same key in PIECES).
 
@@ -14,14 +15,14 @@ ARMOR = {
     # ── Head ─────────────────────────────────────────────────────────────────
     "wayfarers_hat": {
         "name": "Wayfarer's Hat", "slot": "head",
-        "mods": {"stamina_regen": 1.6},       # becomes mana regen once mana exists
-        "effect": "Stamina returns 60% faster", "drawback": "",
+        "mods": {"dodge_refill": 1.6},        # becomes mana regen once mana exists
+        "effect": "Dodges return 60% faster", "drawback": "",
         "lore": "Its owner knew every road. Then the roads began to move.",
     },
     "iron_helm": {
         "name": "Iron Helm", "slot": "head",
-        "mods": {"block_stamina": 0.5},
-        "effect": "Blocking costs half the stamina", "drawback": "",
+        "mods": {"block_stance": 0.6},
+        "effect": "Blocking wears you down 40% less", "drawback": "",
         "lore": "Dented on the inside. No one at the keep will say how.",
     },
     "hood": {
@@ -33,8 +34,8 @@ ARMOR = {
     # ── Body ─────────────────────────────────────────────────────────────────
     "leather_harness": {
         "name": "Leather Harness", "slot": "body",
-        "mods": {"attack_stamina": 0.7},
-        "effect": "Attacks cost 30% less stamina", "drawback": "",
+        "mods": {"stance_gain": 2.0},
+        "effect": "Hits restore twice as much stance", "drawback": "",
         "lore": "Cut for someone who meant to strike first.",
     },
     "plate_armor": {
@@ -46,14 +47,14 @@ ARMOR = {
     # ── Cloak ────────────────────────────────────────────────────────────────
     "travel_cloak": {
         "name": "Travel Cloak", "slot": "cloak",
-        "mods": {"sprint_stamina": 0.0},
-        "effect": "Sprinting costs no stamina", "drawback": "",
+        "mods": {"sprint_speed": 1.2},
+        "effect": "You sprint 20% faster", "drawback": "",
         "lore": "Still smells of campfires that were never lit.",
     },
     "shadow_cloak": {
         "name": "Shadow Cloak", "slot": "cloak",
-        "mods": {"dodge_stamina": 0.0},
-        "effect": "Dodging costs no stamina", "drawback": "",
+        "mods": {}, "adds": {"dodge_slots": 1},
+        "effect": "One extra dodge", "drawback": "",
         "lore": "It moves a moment before you do.",
     },
 }
@@ -82,6 +83,11 @@ def armor_mod(save, key):
     for piece in worn(save):
         total *= piece["mods"].get(key, 1.0)
     return total
+
+
+def armor_add(save, key):
+    """Sum of everything worn, for bonuses that are counted."""
+    return sum(piece.get("adds", {}).get(key, 0) for piece in worn(save))
 
 
 def toggle_armor(save, key):

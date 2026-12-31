@@ -105,20 +105,44 @@ def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squas
     surface.blit(img, (sx - w // 2, int(sy + FEET - ground)))
 
 
+def hand(who, anim, i, fx, fy, side, scale_x=1.0, scale_y=1.0):
+    """Where a hand is on screen in this sprite frame, relative to the entity: (x, y, depth).
+    side 1 = right, -1 = left. depth below 0: on the far side of the body."""
+    anims = character.ANIMS if who == "player" else enemy_art.ENEMIES[who][1]
+    i     = int(i) % len(anims[anim])
+    n     = art_render.DIRS
+    d     = round(math.atan2(fy, fx) / math.tau * n) % n
+    key   = ("hand", who, anim, i, d, side)
+    if key not in _cache:
+        pose    = character.Pose(**{k: v for k, v in anims[anim][i].items() if k != "bow"})
+        x, y, z = (v * (1.2 if who == "warden" else 1.0) for v in pose.hand[side])
+        x, y    = art_render.rotate(x, y, d * math.tau / n)
+        _cache[key] = (x * SCALE, (y * art_render.SP - z * art_render.CP) * SCALE, y)
+    x, y, depth = _cache[key]
+    return x * (1 + (scale_x - 1) * SQUASH), FEET + y * (1 + (scale_y - 1) * SQUASH), depth
+
+
+def blade_tip(grip, yaw, pitch, length):
+    """End of a weapon held at grip. yaw: direction on the ground, pitch: 90 = straight up."""
+    a, p = math.radians(yaw), math.radians(pitch)
+    return (grip[0] + math.cos(a) * math.cos(p) * length,
+            grip[1] + (math.sin(a) * math.cos(p) - math.sin(p) * art_render.CP) * length)
+
+
 def draw_shadow(surface, sx, sy, r):
     s = pygame.Surface((r * 2, r), pygame.SRCALPHA)
     pygame.draw.ellipse(s, (6, 10, 22, 120), s.get_rect())
     surface.blit(s, (sx - r, sy + FEET - r // 2))
 
 
-def draw_sword(surface, start, end, golden=False, heavy=False, lift=7, shortest=44):
-    """Pixel sword from hand to tip; its length follows the real reach. heavy = broad blade."""
+def draw_sword(surface, start, end, golden=False, heavy=False, lift=0):
+    """Pixel sword from hand to tip. heavy = broad blade."""
     wide = 1.4 if heavy else 0
     dx, dy = end[0] - start[0], end[1] - start[1]
     length = math.hypot(dx, dy) or 1
     dx /= length; dy /= length
-    length = max(length, shortest) / SCALE
-    r = int(length) + 6
+    length = max(length, 12) / SCALE
+    r = int(length) + 8
     s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
 
     def at(along, side=0):
@@ -126,14 +150,15 @@ def draw_sword(surface, start, end, golden=False, heavy=False, lift=7, shortest=
 
     def blade(half, color):
         tip = length + (half > 1.5)
-        pygame.draw.polygon(s, color, [at(10, half), at(length - 3, half), at(tip), at(length - 3, -half), at(10, -half)])
+        pygame.draw.polygon(s, color, [at(3, half), at(length - 3, half), at(tip), at(length - 3, -half), at(3, -half)])
 
     blade(2.4 + wide, OUTLINE)
-    pygame.draw.line(s, OUTLINE, at(10, 4 + wide), at(10, -4 - wide), 3)
+    pygame.draw.line(s, OUTLINE, at(3, 4 + wide), at(3, -4 - wide), 3)
+    pygame.draw.line(s, OUTLINE, at(-3), at(2), 4)
     blade(1.2 + wide, (236, 178, 60) if golden else (150, 164, 186))
-    pygame.draw.line(s, (255, 244, 170) if golden else (228, 238, 248), at(11), at(length - 1))
-    pygame.draw.line(s, (98, 66, 46), at(6), at(9), 2)
-    pygame.draw.line(s, (206, 160, 78), at(10, 3 + wide), at(10, -3 - wide))
+    pygame.draw.line(s, (255, 244, 170) if golden else (228, 238, 248), at(4), at(length - 1))
+    pygame.draw.line(s, (98, 66, 46), at(-2), at(2), 2)
+    pygame.draw.line(s, (206, 160, 78), at(3, 3 + wide), at(3, -3 - wide))
     surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
                  (start[0] - r * SCALE, start[1] - r * SCALE - lift))
 
@@ -150,31 +175,60 @@ def draw_shield(surface, x, y, color, rim):
     surface.blit(pygame.transform.scale(s, (36, 36)), (x - 18, y - 26))
 
 
-def draw_hammer(surface, start, end, golden=False, lift=7):
+def draw_hammer(surface, start, end, golden=False):
     dx, dy = end[0] - start[0], end[1] - start[1]
     length = math.hypot(dx, dy) or 1
     dx /= length; dy /= length
-    length = max(length, 50) / SCALE
+    length = max(length, 24) / SCALE
     r = int(length) + 10
     s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
     def at(along, side=0): return (round(r + dx * along - dy * side), round(r + dy * along + dx * side))
     def block(a, b, half, color): pygame.draw.polygon(s, color, [at(a, half), at(b, half), at(b, -half), at(a, -half)])
-    pygame.draw.line(s, OUTLINE, at(4), at(length - 6), 5)
-    pygame.draw.line(s, (128, 88, 54), at(5), at(length - 6), 2)
+    pygame.draw.line(s, OUTLINE, at(-7), at(length - 6), 5)
+    pygame.draw.line(s, (128, 88, 54), at(-6), at(length - 6), 2)
     block(length - 11, length + 2, 9, OUTLINE)
     block(length - 10, length + 1, 8, (204, 156, 70) if golden else (96, 104, 124))
     block(length - 8, length - 1, 8, (255, 236, 150) if golden else (142, 152, 172))
     pygame.draw.line(s, (255, 250, 214) if golden else (196, 206, 220), at(length - 1, 7), at(length - 1, -7))
     pygame.draw.line(s, (206, 160, 78), at(length - 5, 8), at(length - 5, -8))
     surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
-                 (start[0] - r * SCALE, start[1] - r * SCALE - lift))
+                 (start[0] - r * SCALE, start[1] - r * SCALE))
 
 
-def draw_weapon(surface, key, start, end, golden=False):
+def draw_held(surface, key, grip, tip, fist, golden=False):
+    """A weapon with the hand that holds it closed around the grip."""
     if key == "hammer":
-        draw_hammer(surface, start, end, golden)
+        draw_hammer(surface, grip, tip, golden)
     else:
-        draw_sword(surface, start, end, golden, heavy=key == "axe", shortest=34 if key == "dagger" else 44)
+        draw_sword(surface, grip, tip, golden, heavy=key == "axe")
+    x, y   = int(grip[0]) // 2 * 2, int(grip[1]) // 2 * 2
+    colors = art_render.MAT[fist]
+    surface.fill(OUTLINE, (x - 4, y - 4, 10, 8)); surface.fill(OUTLINE, (x - 2, y - 6, 6, 12))
+    surface.fill(colors[2], (x - 2, y - 4, 6, 8)); surface.fill(colors[3], (x - 2, y - 4, 4, 4))
+
+
+def draw_stab(surface, sx, sy, dx, dy, reach, prog):
+    """Streak along a thrust, up to the tip."""
+    n = int(reach / SCALE) + 4
+    s = pygame.Surface((n * 2, n * 2), pygame.SRCALPHA)
+    def at(along, side): return (n + dx * along - dy * side, n + dy * along + dx * side)
+    end, tail = reach / SCALE, reach / SCALE * (0.25 + 0.6 * prog)
+    for half, color, alpha in ((5, (104, 128, 176), 110), (3, (182, 206, 236), 170), (1.4, (248, 252, 255), 235)):
+        pygame.draw.polygon(s, (*color, int(alpha * (1 - prog * 0.7))), [at(end, 0), at(end - 8, half), at(tail, 0), at(end - 8, -half)])
+    surface.blit(pygame.transform.scale(s, (n * 2 * SCALE, n * 2 * SCALE)), (sx - n * SCALE, sy - n * SCALE - 7))
+
+
+class Quake:
+    """Shockwave of an earthquake, over the full size that hits."""
+    def __init__(self, x, y, size):
+        self.x, self.y, self.size, self.tick = x, y, size, 0
+
+    def draw(self, surface, cam_x, cam_y):
+        t = self.tick / 18
+        self.tick += 1
+        draw_shockwave(surface, int(self.x - cam_x), int(self.y - cam_y) + FEET,
+                       self.size * min(1.0, 0.35 + t * 1.6), int(235 * (1 - t)))
+        return self.tick < 18
 
 
 def draw_slash(surface, sx, sy, start, now, reach, strength, heavy=False):

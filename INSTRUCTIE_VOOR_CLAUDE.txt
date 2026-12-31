@@ -102,18 +102,24 @@ Movement:
 - The player always faces the mouse cursor
 - Spacebar = dodge (with i-frames)
 - Shift HOLD = sprint
-- Hold left mouse button = charge a heavy attack, let go to strike
 
-Combat:
-- Left mouse button = Normal attack
-- Right mouse button = Block (costs stamina, reduces damage)
-- Right mouse button with perfect timing = Parry (no stamina cost, staggers enemy, opens free hit window)
+Combat, one rule for every weapon:
+- Left click = the combo. Right click = what the other hand does. Right + left = special attack
+- Medium weapon: right = block and parry, right + left = whirlwind (hold left to spin longer)
+- Weapon + shield: right = strong block, wider parry window, no special attack
+- Two-handed: right (hold) = charged blow, right + left = leap with earthquake; cannot block
+- Light weapon: weak block, no parry; dual wielding comes in round 2
 
-Stamina system:
-- Stamina is used for attacks, blocking, dodging and sprinting
-- Stamina pool is generous: enough for 5-6 actions before depleting
-- Stamina regenerates quickly (full recovery in roughly 1-2 seconds)
-- Design intent: against trash mobs, stamina should barely be noticeable — the player kills in 2-3 hits and regens between groups. Against bosses (40+ hits to kill), stamina forces the player to plan, retreat, and use parry to relieve pressure.
+There is NO stamina. Nothing may stop the player from acting:
+- Dodge slots: 2 to start with. After 1.5 s without dodging they return, one per second
+- Your own stance: blocking wears it down; at zero you are stunned for a moment
+- Attacking feeds your defence: hits restore stance, a parry returns a dodge slot
+- Dodge slots and stance are drawn under the player's feet, not in a corner
+
+Guiding idea (Roy): like football, you either have the ball or you defend, and you are always
+engaged. Read the enemy, then choose: finish it, break its stance, or defend. Every hit you take
+hurts: three bites of a basic wolf kill you. Many ways to play, but never much to keep track of.
+What you see is what hits: a weapon has one length, held in the hand of the sprite.
 
 Combat feel targets:
 - Flinch and knockback on hit (for both player and enemies)
@@ -130,21 +136,21 @@ The combat has two modes that emerge from the same mechanics:
 
 Trash mobs — should feel fast, flowing, and empowering:
 - Enemies die in 2-3 hits
-- Stamina barely matters because fights are short and regen is fast
+- You storm from one enemy to the next without waiting for anything
 - The player chains kills and moves through rooms with rhythm
 - Parrying trash mobs feels rewarding but is optional — you can brute force them
 - The goal is a "mowing through enemies" feeling, not a grind
 
 Boss fights — should feel like a tactical dance:
-- Bosses have long health pools (40+ hits) so stamina management matters
-- The loop is: attack until stamina is around half → retreat → read boss pattern → parry the finisher of their combo → punish with free hits → stamina recovers → repeat
-- Parry becomes essential: it is how the player relieves stamina pressure and creates openings
+- Bosses have long health pools (40+ hits)
+- The loop is: press on → read the tell → dodge or parry → punish → break its stance → big hits → repeat
+- Parry becomes essential: it gives back a dodge and stance, and creates openings
 - Bosses should have readable but challenging attack patterns with clear tells
 - The push-and-pull rhythm of attack/retreat/parry is the core of boss engagement
 
 Blocking vs Parry:
-- Block is the safe option: hold right mouse, costs stamina, reduces damage
-- Parry is the skill option: frame-perfect block timing, no stamina cost, staggers enemy, rewards a free hit window
+- Block is the safe option: hold right mouse, reduces damage, wears down your stance
+- Parry is the skill option: block on the flash, costs nothing, staggers the enemy, opens a free hit window
 - Against trash mobs: parry is satisfying but optional
 - Against bosses: parry is how skilled players thrive — it is the main skill expression
 
@@ -158,7 +164,7 @@ PHASE 1 — Combat feel (COMPLETE)
   Make The Forest feel genuinely good to play before adding anything else.
   - Hitstop, screenshake, squash/stretch
   - Flinch and knockback on enemies
-  - Stamina system as described above
+  - Dodge slots and stance as described above
   - Block and parry as described above
   - Trash mobs that feel fast and satisfying to kill
   - Boss fight that feels like a tactical challenge
@@ -292,7 +298,7 @@ PHASE 4 — NPC system (first pass) + gold + inventory redesign
     - Hotbar slot badge [1]–[5] shown next to assigned active items in list
 
   ── HOTBAR (COMPLETE) ────────────────────────────────────────────────────
-  5 item slots shown in HUD below the stamina bar.
+  5 item slots shown in HUD below the health bar.
   - save["hotbar"] = list of 5 keys (or None)
   - In-game [1]–[5] uses item in that slot
   - In inventory: highlight active item + press [1]–[5] to assign to slot
@@ -347,13 +353,16 @@ Remaining Phase 4 work:
 
 WHERE WE LEFT OFF (31 December 2026, branch nieuwe-art)
 
-Done: all art for player and enemies, armor system, and the first version of the combat proof.
-Roy still has to play it: python main.py --lab  (tune until it feels good, then go on).
+Done: all art for player and enemies, armor system, combat proof round 1 (no stamina, dodge slots,
+own stance, weapon in the hand, styles: sword, sword + shield, hammer). Roy still has to play it: python main.py --lab  (tune until it feels good, then go on).
 
 Order agreed with Roy; one step at a time, stop after each step:
-1. Combat proof  <- HERE, waiting for Roy's feedback
-2. Weapons: start with a branch, then dagger, sword, hammer, each with its own rhythm
-3. Memories: exp becomes "recollected memory"; stats Vitality, Stamina, Strength, Magica; level at
+1. Combat proof  <- HERE, round 1 waits for Roy's feedback
+   Round 2: light weapons and dual wield (right = leaping stab, again = flurry of stabs)
+   Round 3: shortbow, longbow, crossbow; then wand (quick, homing) and staff (slow, area);
+   a wand in the empty hand of a light weapon makes a spellblade
+2. Start with nothing: a branch as first weapon, then find the others
+3. Memories: exp becomes "recollected memory"; stats Vitality, Resolve (stance, dodge slots), Strength, Magica; level at
    the fort; the Echo (a shade of yourself with your gear, holding the Memories you lost); balance
    from one deadly wolf to mowing down seven. Gold stays for gear
 4. Face of the game: colour = memory (forgotten places are pale, colour returns; the red scarf always
@@ -381,11 +390,6 @@ chests (8% per combat room) are common enough now that they are the main source 
 WHAT HAS BEEN DONE IN PHASE 1 (complete)
 ───────────────────────────────────────────────
 
-Stamina:
-- Stamina delay increased to 70 frames (clear pause before regen starts)
-- Regen rate slowed to 0.8% per frame (full recovery ~2.8 sec from empty)
-- Stamina was already costing on sword swings — no change needed there
-
 Fullscreen:
 - Game runs fullscreen using pygame.FULLSCREEN | pygame.SCALED
 - Automatically scales to any monitor resolution, mouse coordinates handled by pygame
@@ -393,7 +397,7 @@ Fullscreen:
 Parry system:
 - Parry is a weapon property (parry_window, parry_stagger in weapons.py)
 - Pressing RMB starts a parry window (12 frames for shield)
-- Hit within window = parry: no stamina cost, enemy staggered, visual feedback
+- Hit within window = parry: enemy staggered, a dodge slot back, visual feedback
 - Hit outside window = normal block
 - Bear swipes and charge are parryable, slam and jump are not
 - Arrows are not parryable (blockable only, fixed hoek bug that made them unblockable)
@@ -498,7 +502,7 @@ Three slots: head, body, cloak. Every piece is visible on the sprite and has a r
 - Definitions, effects and sources: armor.py (tweak balance there)
 - Worn armor: save["armor"]; owned armor: save["inventory_armor"]. Armor survives death.
 - Sources: iron chests, the Iron Warden (Iron Helm), the forge in the hub (Plate Armor)
-- The Wayfarer's Hat speeds up stamina recovery; it becomes mana recovery once mana exists
+- The Wayfarer's Hat makes dodges return faster; it becomes mana recovery once mana exists
 - New piece: add it to ARMOR in armor.py AND to PIECES in character.py, then render "player"
 
 Testing: python main.py --test starts in the forest with all armor and its own

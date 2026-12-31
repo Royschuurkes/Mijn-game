@@ -2,12 +2,11 @@
 import math, random
 import pygame
 from constants import *
-from weapons import (get_weapon, get_shield, combo_step_data, combo_length, is_finisher,
-                     is_heavy)
+from weapons import get_weapon, get_shield, reach
 from stance import Stance, reaction, REACTIONS, UNSHAKEABLE, BROKEN_DAMAGE, BROKEN_DAMAGE_HEAVY
 from enemy_defs import get_enemy
 from boss_defs import get_boss
-from armor import armor_mod
+from armor import armor_mod, armor_add
 import graphics
 import sound
 
@@ -43,28 +42,42 @@ def lerp(a, b, t):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class Player:
+    RADIUS        = 13
+    ATTACK_BUFFER = 14      # a click this many frames too early still counts
+    DODGE_BUFFER  = 9
+    BLOCK_BUFFER  = 8
+    TOGETHER      = 8       # left and right within this many frames count as pressed together
+    CHARGE_MIN    = 8       # shortest charge
+    CHARGE_WAIT   = 50      # frames you can hold a full charge
+    COMBO_KEEP    = 48      # frames after a swing starts before the combo begins again
+    PARRY_RETRY   = 26      # frames before another parry: mashing does not work
+
     def __init__(self, x, y, save):
         self.x = float(x); self.y = float(y)
         self.fx = 0.0; self.fy = -1.0
-        self.save        = save
-        self.hp          = get_max_hp(save)
-        self.hp_max      = get_max_hp(save)
-        self.stamina     = get_max_stamina(save)
-        self.stamina_max = get_max_stamina(save)
+        self.save   = save
+        self.hp     = get_max_hp(save)
+        self.hp_max = get_max_hp(save)
 
-        # Movement / dodge
+        # Dodge slots: used one at a time, they come back when you stop dodging for a moment
+        self.dodges              = self.dodge_max
+        self.dodge_refill        = 0        # frames until the next slot returns
         self.dodge_timer         = 0
         self.dodge_cooldown      = 0
         self.dodge_dx            = 0.0
         self.dodge_dy            = 0.0
         self.dodge_burst_pending = False
-        
-        # Charge dash (gap-closer from dodge or sprint)
-        self.charge_timer  = 0
-        self.charge_dx     = 0.0
-        self.charge_dy     = 0.0
-        self.is_charging   = False
-        self._sprint_active = False
+        self.no_dodge_flash      = 0        # you tried to dodge without a slot
+
+        # Your own stance: blocking wears it down, landing blows restores it
+        self.stance     = Stance(PLAYER_STANCE, delay=STANCE_DELAY, regen=STANCE_REGEN)
+        self.stun_timer = 0                 # stance broken: helpless for a moment
+
+        # Dash attack: gap-closer out of a dodge or a sprint
+        self.dash_timer = 0
+        self.dash_dx    = 0.0
+        self.dash_dy    = 0.0
+        self.sprinting  = False
 
         # Damage / flinch
         self.flinch_timer    = 0
@@ -72,56 +85,46 @@ class Player:
         self.flinch_dx       = 0.0
         self.flinch_dy       = 0.0
         self.hit_flash_timer = 0
-        self.stamina_delay   = 0
 
-        # Hit tracking
-        self.hit_ids = set()
+        # The move being made. It goes: charging or windup -> swing -> recover
+        self.move         = None            # move data from weapons.py
+        self.kind         = "combo"         # "combo", "charged" or "special"
+        self.combo_step   = 0               # last combo hit made, 0 = start again
+        self.combo_keep   = 0
+        self.charging     = 0               # frames charged so far
+        self.power        = 0.0             # 0..1, how far the move was charged
+        self.windup       = 0
+        self.swing_timer  = 0
+        self.swing_total  = 0
+        self.move_age     = 99              # frames since the swing started
+        self.recover      = 0               # frames until the next move can start
+        self.step_in      = 0.0             # forward speed of the current swing
+        self.hit_ids      = set()
+        self.turns        = 1               # whirlwind: how many, and which one we are in
+        self._turn        = 0
+        self.landed       = False           # an earthquake just landed, the level shows it
+        self.leap_dx      = 0.0
+        self.leap_dy      = 0.0
 
-        # Combo system
-        self.combo_step          = 0
-        self.combo_timer         = 0
-        self.combo_window        = 0
-        self.combo_reset_timer   = 0
-        self.dash_strike_window  = 0
-        self.is_dash_strike      = False
-        self.finisher_windup     = 0      # frames until the swing being wound up fires
-        self.windup_step         = 0      # ... and which combo step that is
-        self.swing_cooldown      = 0
-        self.post_combo_cooldown = 0
-        self._combo_idle_timer   = 0
-        self.step_in             = 0.0    # forward speed of the current swing
+        # Input. A press that comes slightly too early is remembered for a few frames
+        self.attack_buffer  = 0
+        self.dodge_buffer   = 0
+        self.block_buffer   = 0
+        self.special_buffer = 0
+        self.left_held      = False
+        self.right_held     = False
+        self.blocking       = False
+        self.parry_timer    = 0
+        self.parry_cooldown = 0
 
-        # Heavy attack: hold the attack button, release to strike
-        self.button_held   = 0
-        self.heavy_hold    = 0            # frames charged so far
-        self.heavy_power   = 0.0          # 0..1, charge of the swing being made
-        self.heavy_release = False
-
-        # A press that comes slightly too early is remembered for a few frames
-        self.attack_buffer = 0
-        self.dodge_buffer  = 0
-        self._post_combo_triggered = False
-
-        # Facing lock
-        self.lock_fx       = 0.0
-        self.lock_fy       = 1.0
+        # Facing: locked during a swing
+        self.lock_fx = 0.0; self.lock_fy = 1.0
         self.facing_locked = False
-        self.aim_x, self.aim_y = 0.0, 1.0      # where the mouse points, also while locked
+        self.aim_x, self.aim_y = 0.0, 1.0   # where the mouse points, also while locked
+        self.aim_dist = 0.0
 
-        # Shield / guard break / parry
-        self.guard_break_timer = 0
-        self.shield_broken     = False
-        self.parry_timer       = 0
-        self.parry_cooldown    = 0
-
-        # Squash & stretch
-        self.scale_x = 1.0
-        self.scale_y = 1.0
-
-        # Movement direction
-        self.move_dx = 0.0
-        self.move_dy = 0.0
-
+        self.scale_x = 1.0; self.scale_y = 1.0      # squash & stretch
+        self.move_dx = 0.0; self.move_dy = 0.0      # walking direction
         self.tick = 0
 
         # Sprite animation
@@ -135,44 +138,36 @@ class Player:
     def alive(self): return self.hp > 0
 
     @property
-    def can_attack(self): return self.flinch_timer == 0
+    def stunned(self): return self.stun_timer > 0
+
+    @property
+    def airborne(self):
+        return self.swing_timer > 0 and self.move["anim"] == "leap"
+
+    @property
+    def dodge_max(self):
+        return DODGE_SLOTS + armor_add(self.save, "dodge_slots")
 
     # ── Equipment helpers ────────────────────────────────────────────────────
     def _weapon(self):
         return get_weapon(self.save.get("main_hand", "sword"))
-
-    def _attack_cost(self, weapon):
-        return weapon["stamina_cost"] * armor_mod(self.save, "attack_stamina")
 
     def _shield(self):
         if self._weapon().get("two_handed"):
             return None
         return get_shield(self.save.get("off_hand"))
 
-    def _has_shield(self):
-        return self._shield() is not None
-
-    def _can_block(self):
-        """Can the player block? True if shield equipped OR weapon has can_block."""
-        if self._shield() is not None:
-            return True
-        return self._weapon().get("can_block", False)
-
     def _block_stats(self):
-        """Return (stamina_cost, block_reduction, parry_window, parry_stagger) from shield or weapon."""
-        shield = self._shield()
-        if shield:
-            return (shield["stamina_cost"], shield.get("block_reduction", 0.7),
-                    shield["parry_window"], shield["parry_stagger"])
-        weapon = self._weapon()
-        if weapon.get("can_block"):
-            return (weapon["block_stamina"], weapon["block_reduction"],
-                    weapon["parry_window"], weapon["parry_stagger"])
-        return None
+        """Block data of the shield, otherwise of the weapon. None = cannot block."""
+        return (self._shield() or self._weapon()).get("block")
 
-    def block_leak(self):
-        """Part of the damage that gets through a block."""
-        return 1.0 - self._block_stats()[1]
+    def _special(self):
+        """Special attack; needs the hand that would hold a shield."""
+        return None if self._shield() else self._weapon().get("special")
+
+    def _is_finisher(self):
+        """The big blows: end of the combo, charged and special attacks."""
+        return self.kind != "combo" or self.combo_step >= len(self._weapon()["combo"])
 
     def has_item(self, key):
         return key in self.save.get("items", [])
@@ -180,187 +175,206 @@ class Player:
     def has_active_effect(self, key):
         return self.save.get("active_effects", {}).get(key, 0) > 0
 
-    # ── Attack input ──────────────────────────────────────────────────────────
-    RADIUS        = 13
-    ATTACK_BUFFER = 14
-    DODGE_BUFFER  = 9
-    HOLD_FRAMES   = 13      # holding the button this long starts a heavy attack
-    HEAVY_MIN     = 12      # shortest charge
-    HEAVY_WAIT    = 45      # frames you can hold a full charge
-    HEAVY_COST    = 1.6     # stamina compared to a normal hit
-    PARRY_RETRY   = 26      # frames before another parry: mashing does not work
+    # ── Moves ─────────────────────────────────────────────────────────────────
+    def _ready(self):
+        """Free to start a new move."""
+        return not (self.swing_timer or self.windup or self.charging or self.recover or self.dash_timer
+                    or self.dodge_timer or self.flinch_timer or self.stun_timer)
 
-    def _can_swing(self):
-        return (self.combo_timer == 0 and self.finisher_windup == 0 and self.heavy_hold == 0
-                and self.swing_cooldown == 0 and self.post_combo_cooldown == 0
-                and self.charge_timer == 0 and self.dodge_timer == 0 and self.can_attack)
+    def _can_cancel(self):
+        """Early enough in a swing you are committed to it; after that a dodge or block breaks it off."""
+        return self.move is None or self.move_age >= self.move.get("commit", 3)
 
-    def _spend(self, stamina):
-        self.stamina       = max(0, self.stamina - stamina)
-        self.stamina_delay = STAMINA_DELAY
-
-    def _swing(self, step):
-        """Start the active part of a swing, aimed at the mouse."""
-        weapon = self._weapon()
-        data   = combo_step_data(weapon, step)
-        self.combo_step        = step
-        self.combo_timer       = data["swing_frames"]
-        self.combo_window      = data["window"]
-        self.swing_cooldown    = data["cooldown"]
-        self.combo_reset_timer = 0
-        self.finisher_windup   = 0
-        self.is_dash_strike    = False
-        self.hit_ids           = set()
-        self._combo_idle_timer = 0
-        self.step_in           = data.get("step_in", weapon["step_in"])
-        self.fx, self.fy = self.lock_fx, self.lock_fy = self.aim_x, self.aim_y
-        self.facing_locked     = True
-        self.scale_x, self.scale_y = data.get("swing_squash", (1.3, 0.75))
-        if is_heavy(weapon, step) or weapon["impact"] >= 3:
-            sound.play("heavy_swing")
-        else:
-            sound.play("sword_swing_2" if step % 2 == 0 else "sword_swing_1")
-
-    def _try_attack(self, block=False):
-        """Start the next combo step or a dash attack. True when something started."""
-        weapon = self._weapon()
-        cost   = self._attack_cost(weapon)
-        if block or self.stamina < cost:
-            return False
-
-        # Dash attack: out of a dodge or a sprint
-        if ((self.dodge_timer > 0 or self._sprint_active) and self.charge_timer == 0
-                and self.can_attack and self.finisher_windup == 0 and self.heavy_hold == 0):
-            self._spend(cost)
-            self._stop_swing()
-            self.charge_timer  = CHARGE_FRAMES
-            self.charge_dx     = self.aim_x * CHARGE_SPEED
-            self.charge_dy     = self.aim_y * CHARGE_SPEED
-            self.is_charging   = True
-            self.dodge_timer   = 0
-            self._sprint_active = False
-            self.hit_ids       = set()
-            self.fx, self.fy = self.lock_fx, self.lock_fy = self.aim_x, self.aim_y
-            self.facing_locked = True
-            self.scale_x = 0.45; self.scale_y = 1.7
-            sound.play("dodge")
-            return True
-
-        if not self._can_swing():
-            return False
-        step   = 1 if is_finisher(weapon, self.combo_step) else self.combo_step + 1
-        windup = combo_step_data(weapon, step).get("windup", 0)
-        self._spend(cost)
-        if windup:
-            self.finisher_windup   = windup
-            self.windup_step       = step
-            self.combo_window      = 0
-            self._combo_idle_timer = 0
-            if is_finisher(weapon, step):
-                sound.play("finisher_charge")
-        else:
-            self._swing(step)
-        return True
-
-    def _stop_swing(self):
+    def _stop_move(self):
         """Drop whatever attack is going on."""
-        self.combo_timer = self.combo_step = self.combo_window = 0
-        self.combo_reset_timer = self.finisher_windup = 0
-        self.swing_cooldown = self.post_combo_cooldown = 0
-        self.heavy_hold    = 0
-        self.heavy_release = False
-        self.charge_timer  = 0
-        self.is_charging   = False
-        self.step_in       = 0.0
+        self.move        = None
+        self.kind        = "combo"
+        self.charging    = self.windup = self.swing_timer = self.recover = self.dash_timer = 0
+        self.combo_step  = self.combo_keep = 0
+        self.step_in     = 0.0
+        self.move_age    = 99
         self.facing_locked = False
 
-    def _update_heavy(self, block):
-        """Hold the button to charge, let go to strike."""
-        held = pygame.mouse.get_pressed()[0] and not block
-        self.button_held = self.button_held + 1 if held else 0
-        weapon = self._weapon()
-        if self.heavy_hold == 0:
-            if (self.button_held >= self.HOLD_FRAMES and self._can_swing()
-                    and self.stamina >= self._attack_cost(weapon)):
-                self.heavy_hold    = 1
-                self.heavy_release = False
-                self.attack_buffer = 0
+    def _begin(self, move, kind, step=0, power=0.0):
+        """Start a move: straight into the swing, or first its windup."""
+        self.move, self.kind, self.power = move, kind, power
+        self.combo_step = step
+        self.charging   = 0
+        self.windup     = move.get("windup", 0)
+        if self.windup:
+            self.combo_keep = self.COMBO_KEEP
+            if kind != "combo" or self._is_finisher():
                 sound.play("finisher_charge")
+        else:
+            self._swing()
+
+    def _begin_charge(self, move, kind):
+        self.move, self.kind = move, kind
+        self.charging   = 1
+        self.combo_step = 0
+        sound.play("finisher_charge")
+
+    def _swing(self):
+        """The active part of a move, aimed at the mouse."""
+        m = self.move
+        turns = 1
+        if "spins" in m:
+            low, high = m["spins"]
+            turns = low + int((high - low) * self.power + 0.01)
+        self.swing_timer = self.swing_total = m["swing_frames"] * turns
+        self.turns       = turns
+        self.windup      = 0
+        self.move_age    = 0
+        # A combo step can be followed up during its own swing; big blows recover afterwards
+        self.recover     = m["cooldown"] + (self.swing_total if self._is_finisher() else 0)
+        self.combo_keep  = self.COMBO_KEEP
+        self.hit_ids     = set()
+        self.step_in     = m.get("step_in", self._weapon()["step_in"])
+        self.fx, self.fy = self.lock_fx, self.lock_fy = self.aim_x, self.aim_y
+        self.facing_locked = True
+        self.scale_x, self.scale_y = m.get("swing_squash", (1.3, 0.75))
+        if m["anim"] == "leap":
+            far = min(m["distance"], max(0.0, self.aim_dist)) / self.swing_total
+            self.leap_dx, self.leap_dy = self.aim_x * far, self.aim_y * far
+            self.step_in = 0.0
+        if self.kind != "combo" or self._weapon()["impact"] >= 3:
+            sound.play("heavy_swing")
+        else:
+            sound.play("sword_swing_2" if self.combo_step % 2 == 0 else "sword_swing_1")
+
+    def _try_attack(self):
+        """Next combo hit, or a dash attack. True when something started."""
+        if ((self.dodge_timer > 0 or self.sprinting) and not self.dash_timer
+                and not self.flinch_timer and not self.stun_timer):
+            self._stop_move()
+            self.dash_timer  = CHARGE_FRAMES
+            self.dash_dx     = self.aim_x * CHARGE_SPEED
+            self.dash_dy     = self.aim_y * CHARGE_SPEED
+            self.dodge_timer = 0
+            self.sprinting   = False
+            self.hit_ids     = set()
+            self.fx, self.fy = self.lock_fx, self.lock_fy = self.aim_x, self.aim_y
+            self.facing_locked = True
+            self.scale_x = 0.6; self.scale_y = 1.5
+            sound.play("dodge")
+            return True
+        if not self._ready():
+            return False
+        combo = self._weapon()["combo"]
+        step  = self.combo_step % len(combo) + 1
+        self._begin(combo[step - 1], "combo", step)
+        return True
+
+    def _try_special(self):
+        """Right and left together. A swing that only just started turns into it."""
+        move = self._special()
+        if not move:
+            return False
+        fresh = (self.kind == "combo" and not self.dash_timer and not self.dodge_timer and not self.hit_ids
+                 and (self.windup or (self.swing_timer and self.move_age <= self.TOGETHER)))
+        charging = self.charging and self.kind == "charged"
+        if self.flinch_timer or self.stun_timer or not (self._ready() or fresh or charging):
+            return False
+        self._stop_move()
+        self.blocking = False
+        if "charge" in move:
+            self._begin_charge(move, "special")
+        else:
+            self._begin(move, "special")
+        return True
+
+    def _update_charge(self):
+        """Hold to charge, let go to strike. Right button for a charged attack, left for a special."""
+        if not self.charging:
+            move = self._weapon().get("charged")
+            if move and self.right_held and not self.left_held and self._ready():
+                self._begin_charge(move, "charged")
             return
-        full = weapon["heavy"]["charge_frames"]
-        self.heavy_hold += 1
-        if self.heavy_hold == full:
+        full = self.move["charge"]
+        held = self.right_held if self.kind == "charged" else self.left_held
+        self.charging += 1
+        if self.charging == full:
             sound.play("glint")
-        if not held or self.heavy_hold > full + self.HEAVY_WAIT:
-            self.heavy_release = True
-        if self.heavy_release and self.heavy_hold >= self.HEAVY_MIN:
-            self.heavy_power   = min(1.0, self.heavy_hold / full)
-            self.heavy_hold    = 0
-            self.heavy_release = False
-            self.button_held   = 0
-            self._spend(self._attack_cost(weapon) * self.HEAVY_COST)
-            self._swing(combo_length(weapon) + 1)
+        if (not held and self.charging >= self.CHARGE_MIN) or self.charging > full + self.CHARGE_WAIT:
+            self._begin(self.move, self.kind, power=min(1.0, self.charging / full))
 
     def _try_dodge(self):
-        """Dodge in the walking direction. Heavy swings only let go after their commit frames."""
-        cost  = STAMINA_DODGE * armor_mod(self.save, "dodge_stamina")
-        speed = DODGE_SPEED * armor_mod(self.save, "dodge_speed")
-        if (self.dodge_timer > 0 or self.dodge_cooldown > 0 or self.stamina < cost
-                or self.flinch_timer > 0 or self.charge_timer > 0):
+        """Dodge in the walking direction."""
+        if self.dodge_timer or self.dodge_cooldown or self.flinch_timer or self.stun_timer or self.dash_timer:
             return False
-        if self.combo_timer > 0:
-            data = combo_step_data(self._weapon(), self.combo_step)
-            if data["swing_frames"] - self.combo_timer < data.get("commit", 3):
-                return False
+        if not self._can_cancel():
+            return False
+        if self.dodges <= 0:
+            if not self.no_dodge_flash:
+                sound.play("denied")
+            self.no_dodge_flash = 24
+            self.dodge_buffer   = 0
+            return False
+        speed  = DODGE_SPEED * armor_mod(self.save, "dodge_speed")
         bx, by = self.move_dx, self.move_dy
         if math.hypot(bx, by) < 0.1:
             bx, by = self.fx, self.fy
-        self._stop_swing()
+        self._stop_move()
+        self.blocking       = False
+        self.dodges        -= 1
+        self.dodge_refill   = DODGE_WAIT + DODGE_REFILL
         self.dodge_dx       = bx * speed
         self.dodge_dy       = by * speed
         self.dodge_timer    = DODGE_FRAMES
         self.dodge_cooldown = DODGE_CD
-        if cost > 0:            # a free dodge does not interrupt recovery either
-            self._spend(cost)
         self.scale_x = 1.4; self.scale_y = 0.7
-        self.dash_strike_window  = DODGE_FRAMES + 8
         self.dodge_burst_pending = True
         sound.play("dodge")
         return True
 
-    # ── Event handling ────────────────────────────────────────────────────────
-    def handle_events(self, events, block=False):
-        COMBO_TIMEOUT = 22
+    def gain_dodge(self):
+        self.dodges = min(self.dodge_max, self.dodges + 1)
+
+    def gain_stance(self, amount):
+        if not self.stunned:
+            self.stance.value = min(self.stance.max, self.stance.value + amount * armor_mod(self.save, "stance_gain"))
+
+    # ── Input ─────────────────────────────────────────────────────────────────
+    def handle_events(self, events):
+        pressed = pygame.mouse.get_pressed()
+        self.left_held, self.right_held = bool(pressed[0]), bool(pressed[2])
         for e in events:
             if e.type == pygame.KEYDOWN and e.key == pygame.K_SPACE:
                 self.dodge_buffer = self.DODGE_BUFFER
-            elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
-                self.attack_buffer = self.ATTACK_BUFFER
-            elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 3:
-                stats = self._block_stats()
-                if stats and not self.shield_broken and self.parry_cooldown == 0:
-                    self.parry_timer    = stats[2]      # parry window
-                    self.parry_cooldown = self.PARRY_RETRY
+            elif e.type == pygame.MOUSEBUTTONDOWN and e.button in (1, 3):
+                other = self.right_held if e.button == 1 else self.left_held
+                if other and self._special():
+                    self.special_buffer = self.ATTACK_BUFFER
+                    self.attack_buffer  = self.block_buffer = 0
+                elif e.button == 1:
+                    self.attack_buffer = self.ATTACK_BUFFER
+                else:
+                    self.block_buffer = self.BLOCK_BUFFER
 
-        if self.dodge_buffer > 0:
-            self.dodge_buffer -= 1
-            if self._try_dodge():
-                self.dodge_buffer = 0
-        if self.attack_buffer > 0:
-            self.attack_buffer -= 1
-            if self._try_attack(block):
-                self.attack_buffer = 0
-        self._update_heavy(block)
+        for name, action in (("dodge_buffer", self._try_dodge), ("special_buffer", self._try_special),
+                             ("attack_buffer", self._try_attack), ("block_buffer", self._press_block)):
+            if getattr(self, name) > 0:
+                setattr(self, name, getattr(self, name) - 1)
+                if action():
+                    setattr(self, name, 0)
+        self._update_charge()
+        self.blocking = bool(self.right_held and self._block_stats() and not self.swing_timer and not self.windup
+                             and not self.charging and not self.dash_timer and not self.dodge_timer
+                             and not self.flinch_timer and not self.stun_timer)
 
-        # Combo timeout
-        if (self.combo_step > 0 and self.combo_timer == 0
-                and self.finisher_windup == 0 and self.combo_window == 0):
-            self._combo_idle_timer += 1
-            if self._combo_idle_timer > COMBO_TIMEOUT:
-                self.combo_step        = 0
-                self._combo_idle_timer = 0
-        else:
-            self._combo_idle_timer = 0
+    def _press_block(self):
+        """A fresh right click: raises your guard, breaks off a swing, and may be a parry."""
+        stats = self._block_stats()
+        if not stats:
+            return True
+        if self.dodge_timer or self.dash_timer or self.flinch_timer or self.stun_timer or not self._can_cancel():
+            return False
+        if self.swing_timer or self.windup:
+            self._stop_move()
+        if stats["parry"] and self.parry_cooldown == 0:
+            self.parry_timer    = stats["parry"]
+            self.parry_cooldown = self.PARRY_RETRY
+        return True
 
     def _move(self, dx, dy, is_blocked):
         r = self.RADIUS
@@ -371,169 +385,117 @@ class Player:
         if free(self.x, self.y + dy): self.y += dy
 
     # ── Per-frame update ──────────────────────────────────────────────────────
-    def update(self, keys, mouse_pos, cam_x, cam_y, is_blocked, tile_op, block):
+    def _speed(self):
+        if self.windup or self.charging:   return PLAYER_SPEED * 0.45
+        if self.swing_timer:               return PLAYER_SPEED * self.move.get("move", 0.35)
+        if self.recover and self.kind == "special" and not self._can_cancel():
+            return 0.0                              # still getting up after an earthquake
+        if self.recover:                   return PLAYER_SPEED * 0.8
+        if self.blocking:                  return PLAYER_SPEED * 0.6
+        if self.sprinting:
+            bonus = 1.15 if self.has_item("marathon_runner") else 1.0
+            return PLAYER_SPEED * SPRINT_SPEED * bonus * armor_mod(self.save, "sprint_speed")
+        return PLAYER_SPEED
+
+    def update(self, keys, mouse_pos, cam_x, cam_y, is_blocked):
         self.tick += 1
 
-        # Facing follows mouse
+        # Facing follows the mouse
         dmx = mouse_pos[0] + cam_x - self.x
         dmy = mouse_pos[1] + cam_y - self.y
-        if math.hypot(dmx, dmy) > 5:
+        self.aim_dist = math.hypot(dmx, dmy)
+        if self.aim_dist > 5:
             self.aim_x, self.aim_y = normalize(dmx, dmy)
-            if not self.facing_locked:
-                self.fx, self.fy = normalize(dmx, dmy)
-            else:
-                self.fx, self.fy = self.lock_fx, self.lock_fy
+        if self.facing_locked:
+            self.fx, self.fy = self.lock_fx, self.lock_fy
+        elif not self.stunned:
+            self.fx, self.fy = self.aim_x, self.aim_y
 
-        # WASD input
-        mx, my = 0.0, 0.0
-        if keys[pygame.K_w]: my -= 1
-        if keys[pygame.K_s]: my += 1
-        if keys[pygame.K_a]: mx -= 1
-        if keys[pygame.K_d]: mx += 1
+        # WASD
+        mx = bool(keys[pygame.K_d]) - bool(keys[pygame.K_a])
+        my = bool(keys[pygame.K_s]) - bool(keys[pygame.K_w])
         mx, my = normalize(mx, my)
         self.move_dx = mx; self.move_dy = my
+        self.sprinting = bool(keys[pygame.K_LSHIFT] and (mx or my) and self._ready() and not self.blocking)
 
-        sprint = (keys[pygame.K_LSHIFT] and self.dodge_timer == 0
-                  and self.charge_timer == 0 and self.combo_timer == 0
-                  and self.finisher_windup == 0 and self.heavy_hold == 0 and not block
-                  and math.hypot(mx, my) > 0.1
-                  and self.stamina > 0)
-        self._sprint_active = sprint
-        if sprint:
-            self.stamina = max(0, self.stamina - SPRINT_STAMINA
-                               * armor_mod(self.save, "sprint_stamina"))
-
-        weapon     = self._weapon()
-        cur_data   = combo_step_data(weapon, max(1, self.combo_step)) if self.combo_step > 0 else None
-        cur_swing  = cur_data["swing_frames"] if cur_data else 10
-        combo_elapsed = cur_swing - self.combo_timer
-
-        # Speed
-        if self.dodge_timer > 0:
-            speed = DODGE_SPEED + get_bonus_dodge(self.save)
-        elif self.finisher_windup > 0 or self.heavy_hold > 0:
-            speed = PLAYER_SPEED * 0.3
-        elif self.combo_timer > 0:
-            if combo_elapsed < 2:                           speed = 0.0
-            elif is_finisher(weapon, self.combo_step):      speed = 0.0
-            else:                                           speed = PLAYER_SPEED * 0.25
-        elif self.combo_reset_timer > 0:
-            speed = PLAYER_SPEED * 0.5
-        elif block:   speed = PLAYER_SPEED * 0.5
-        elif sprint:  speed = PLAYER_SPEED * SPRINT_SPEED
-        else:         speed = PLAYER_SPEED
-
-        # Movement vector
-        if self.charge_timer > 0:
-            dx, dy = 0.0, 0.0   # charge heeft eigen beweging hierboven
-        elif self.flinch_timer > 0:
+        # Movement
+        if self.dash_timer > 0:
+            dx, dy = self.dash_dx, self.dash_dy
+            self.dash_dx *= 0.82; self.dash_dy *= 0.82
+        elif self.flinch_timer > 0 or self.stunned:
             dx, dy = self.flinch_dx, self.flinch_dy
             self.flinch_dx *= 0.8; self.flinch_dy *= 0.8
         elif self.dodge_timer > 0:
             dx, dy = self.dodge_dx, self.dodge_dy
+        elif self.airborne:
+            dx, dy = self.leap_dx, self.leap_dy
         else:
             # Swings carry you forward, so you stay on top of what you hit
+            speed  = self._speed()
             dx, dy = mx * speed + self.fx * self.step_in, my * speed + self.fy * self.step_in
-            self.step_in = self.step_in * 0.78 if self.step_in > 0.2 else 0.0
-
+            self.step_in = self.step_in * 0.78 if abs(self.step_in) > 0.2 else 0.0
         self._move(dx, dy, is_blocked)
-
-        # Charge dash movement
-        if self.charge_timer > 0:
-            self.charge_timer -= 1
-            self._move(self.charge_dx, self.charge_dy, is_blocked)
-            self.charge_dx *= 0.82
-            self.charge_dy *= 0.82
-
-            if self.charge_timer == 0:
-                # Land: flows straight into the first swing
-                self.is_charging        = False
-                self.dash_strike_window = 0
-                self._swing(1)
-
-        # Tick timers
-        for attr in ("dodge_timer", "dodge_cooldown", "flinch_timer",
-                     "flinch_cooldown", "hit_flash_timer", "parry_cooldown"):
-            if getattr(self, attr) > 0:
-                setattr(self, attr, getattr(self, attr) - 1)
 
         # Squash/stretch
         self.scale_x = lerp(self.scale_x, 1.0, 0.18)
         self.scale_y = lerp(self.scale_y, 1.0, 0.18)
-        if math.hypot(mx, my) > 0.1 and self.dodge_timer == 0 and self.flinch_timer == 0:
-            self.scale_x = lerp(self.scale_x, 1.15, 0.12)
-            self.scale_y = lerp(self.scale_y, 0.88, 0.12)
-        if self.flinch_timer > 0 and self.flinch_timer == FLINCH_PLAYER:
+        if self.flinch_timer == FLINCH_PLAYER:
             self.scale_x = 0.6; self.scale_y = 1.5
 
-        # Guard break
-        if self.guard_break_timer > 0:
-            self.guard_break_timer -= 1
-            if self.guard_break_timer == 0:
-                self.shield_broken = False
+        # Timers
+        for attr in ("dodge_timer", "dodge_cooldown", "flinch_timer", "flinch_cooldown", "hit_flash_timer",
+                     "parry_cooldown", "parry_timer", "no_dodge_flash", "recover"):
+            if getattr(self, attr) > 0:
+                setattr(self, attr, getattr(self, attr) - 1)
+        for eff, left in self.save.get("active_effects", {}).items():
+            if left > 0:
+                self.save["active_effects"][eff] = left - 1
 
-        # Parry window countdown
-        if self.parry_timer > 0:
-            self.parry_timer -= 1
+        # Dodge slots come back one by one
+        self.dodges = min(self.dodges, self.dodge_max)
+        if self.dodges < self.dodge_max:
+            self.dodge_refill -= armor_mod(self.save, "dodge_refill")
+            if self.dodge_refill <= 0:
+                self.dodges      += 1
+                self.dodge_refill = DODGE_REFILL
 
-        # Stamina regen
-        if self.stamina_delay > 0:
-            self.stamina_delay -= 1
-        elif not block and not sprint and self.stamina < self.stamina_max:
-            self.stamina = min(self.stamina_max,
-                               self.stamina + (self.stamina_max * STAMINA_REGEN_PCT / FPS)
-                               * armor_mod(self.save, "stamina_regen"))
+        # Stance recovers by itself, but not behind a raised guard
+        if self.stunned:
+            self.stun_timer -= 1
+            if self.stun_timer == 0:
+                self.stance.reset()
+        elif not self.blocking:
+            self.stance.update()
 
-        # Active effects countdown
-        for eff in self.save.get("active_effects", {}):
-            if self.save["active_effects"][eff] > 0:
-                self.save["active_effects"][eff] -= 1
-
-        # Windup done: the swing fires
-        if self.finisher_windup > 0:
-            self.finisher_windup -= 1
-            if self.finisher_windup == 0:
-                self._swing(self.windup_step)
-                return
-
-        # Combo timers
-        if self.combo_timer        > 0: self.combo_timer        -= 1
-        if self.combo_window       > 0: self.combo_window       -= 1
-        if self.swing_cooldown     > 0: self.swing_cooldown     -= 1
-        if self.dash_strike_window > 0: self.dash_strike_window -= 1
-        if self.combo_reset_timer  > 0:
-            self.combo_reset_timer -= 1
-            if self.combo_reset_timer == 0:
-                self.combo_step    = 0
-                self.facing_locked = False
-        if self.post_combo_cooldown > 0:
-            self.post_combo_cooldown -= 1
-            if self.post_combo_cooldown == 0:
+        # The current move
+        self.move_age += 1
+        if self.dash_timer > 0:
+            self.dash_timer -= 1
+            if self.dash_timer == 0:                # flows straight into the first swing
+                self._begin(self._weapon()["combo"][0], "combo", 1)
+                if self.windup: self.windup = 3
+        elif self.windup > 0:
+            self.windup -= 1
+            if self.windup == 0:
+                self._swing()
+        elif self.swing_timer > 0:
+            self.swing_timer -= 1
+            if self.swing_timer == 0 and self.move["anim"] == "leap":
+                self.scale_x, self.scale_y = 1.6, 0.5
+        if self.swing_timer == 0 and self.dash_timer == 0:
+            self.facing_locked = self.kind == "special" and self.recover > 0 and not self._can_cancel()
+        if self.combo_keep > 0 and not self.windup:
+            self.combo_keep -= 1
+            if self.combo_keep == 0:
                 self.combo_step = 0
-
-        # Post-finisher recovery
-        if (self.combo_timer == 0 and is_finisher(weapon, self.combo_step)
-                and not self._post_combo_triggered):
-            self._post_combo_triggered = True
-            fin_data = combo_step_data(weapon, self.combo_step)
-            recovery = fin_data["cooldown"]
-            self.post_combo_cooldown   = recovery
-            self.swing_cooldown        = recovery
-        elif self.combo_timer > 0 or not is_finisher(weapon, self.combo_step):
-            self._post_combo_triggered = False
-
-        # A swing is aimed once; in between you can turn freely
-        if self.combo_timer == 0 and self.charge_timer == 0:
-            self.facing_locked = False
 
     # ── Damage / block ────────────────────────────────────────────────────────
     def _hyper_armor(self):
-        """Some heavy swings cannot be interrupted."""
-        return (self.combo_timer > 0
-                and combo_step_data(self._weapon(), self.combo_step).get("hyper_armor", False))
+        """Some heavy moves cannot be interrupted."""
+        return bool((self.swing_timer or self.windup) and self.move.get("hyper_armor"))
 
     def take_damage(self, damage, from_x, from_y, knockback=KNOCKBACK, blocked=False):
-        if self.dodge_timer > 0 or self.flinch_cooldown > 0: return False
+        if self.dodge_timer > 0 or self.flinch_cooldown > 0 or self.airborne: return False
         if self.has_active_effect("invis"): return False
         if getattr(self, "god_mode", False): return False
         self.hp = max(0, self.hp - damage * armor_mod(self.save, "damage_taken"))
@@ -544,306 +506,278 @@ class Player:
         self.flinch_cooldown = FLINCH_CD_PLAYER
         if self._hyper_armor():
             return True
-        self._stop_swing()
-        self.attack_buffer = self.dodge_buffer = 0
+        self._stop_move()
+        self.attack_buffer = self.dodge_buffer = self.special_buffer = 0
         knx, kny = normalize(self.x - from_x, self.y - from_y)
-        self.flinch_timer    = FLINCH_PLAYER
-        self.flinch_dx       = knx * knockback
-        self.flinch_dy       = kny * knockback
+        self.flinch_timer = FLINCH_PLAYER
+        self.flinch_dx    = knx * knockback
+        self.flinch_dy    = kny * knockback
         return True
 
-    def handle_block(self, from_x, from_y, stamina_cost=None, can_parry=True):
+    def handle_block(self, damage, from_x, from_y, can_parry=True):
+        """A blow meets your guard. Returns "parry", "block", "broken" or False (no guard up)."""
         stats = self._block_stats()
         if not stats:
             return False
-        if stamina_cost is None:
-            stamina_cost = stats[0]  # block stamina cost
-        stamina_cost *= armor_mod(self.save, "block_stamina")
-        if self.shield_broken:
-            return False
-
-        # Parry: block pressed within the parry window → no stamina cost, stagger enemy
         if can_parry and self.parry_timer > 0:
-            self.parry_timer    = 0
-            self.parry_cooldown = 0
-            self.stamina        = min(self.stamina_max, self.stamina + PARRY_STAMINA)
+            self.parry_timer = self.parry_cooldown = 0
+            self.gain_dodge()
+            self.gain_stance(PARRY_STANCE)
             self.scale_x = 1.3; self.scale_y = 0.7
             return "parry"
-
-        # Normal block
-        if self.stamina >= stamina_cost:
-            self.stamina      -= stamina_cost
-            self.stamina_delay = STAMINA_DELAY
-            knx, kny = normalize(self.x - from_x, self.y - from_y)
-            self.flinch_dx    = knx * 3.5
-            self.flinch_dy    = kny * 3.5
-            self.flinch_timer = 6
-            self.scale_x = 0.85; self.scale_y = 1.2
-            return "block"
-        else:
-            self.stamina           = 0
-            self.guard_break_timer = GUARD_BREAK_TIMER
-            self.shield_broken     = True
-            knx, kny = normalize(self.x - from_x, self.y - from_y)
-            self._stop_swing()
-            self.flinch_timer    = GUARD_BREAK_TIMER // 2
-            self.flinch_dx       = knx * KNOCKBACK * 1.8
-            self.flinch_dy       = kny * KNOCKBACK * 1.8
-            self.scale_x = 1.8; self.scale_y = 0.4
-            self.flinch_cooldown = 0
+        if not self.blocking:
             return False
+        knx, kny = normalize(self.x - from_x, self.y - from_y)
+        if self.stance.hit(damage * stats["stance_cost"] * armor_mod(self.save, "block_stance")):
+            self._stop_move()
+            self.stun_timer = PLAYER_STUN
+            self.blocking   = False
+            self.flinch_dx  = knx * KNOCKBACK; self.flinch_dy = kny * KNOCKBACK
+            self.scale_x = 1.6; self.scale_y = 0.5
+            return "broken"
+        self.step_in = -2.5                     # pushed back a little
+        self.scale_x = 0.85; self.scale_y = 1.2
+        return "block"
 
-    # ── Hit detection ─────────────────────────────────────────────────────────
-    def sword_hits(self, targets):
-        hits = []
-        if self.combo_timer <= 0: return hits
+    # ── Hit detection: exactly what the weapon touches ────────────────────────
+    def _heading(self):
+        """(angle of the blade, 0..1 how far the swing is)."""
+        m    = self.move
+        fh   = math.degrees(math.atan2(self.fy, self.fx))
+        prog = 1.0 - self.swing_timer / max(1, self.swing_total)
+        if m["anim"] == "spin":
+            return fh - 60 + 360 * self.turns * prog, prog
+        prog = ease_in_out(prog)
+        half = m["arc"] / 2
+        if m["anim"] == "sweep_right": return fh - half + prog * m["arc"], prog
+        if m["anim"] == "sweep_left":  return fh + half - prog * m["arc"], prog
+        return fh, prog
 
+    def _damage(self):
         weapon = self._weapon()
-        step   = self.combo_step
-        sdata  = combo_step_data(weapon, step)
-        fh     = math.degrees(math.atan2(self.fy, self.fx))
-        prog   = ease_in_out(1.0 - self.combo_timer / sdata["swing_frames"])
-
-        base_damage = weapon["damage"] + get_bonus_damage(self.save)
+        damage = weapon["damage"] + get_bonus_damage(self.save)
         if self.has_item("fire_damage") or self.has_active_effect("fire_potion"):
-            base_damage *= 1.25
+            damage *= 1.25
         if self.has_item("berserker"):
-            hp_ratio = max(0.0, 1.0 - self.hp / self.hp_max)
-            base_damage *= (1.0 + hp_ratio * 0.8)
+            damage *= 1.0 + max(0.0, 1.0 - self.hp / self.hp_max) * 0.8
+        return damage
 
-        reach     = weapon["reach"] * sdata.get("reach_mult", 1.0)
-        if self.is_dash_strike and is_finisher(weapon, step):
-            reach *= 1.15  # extra reach on dash-strike finisher
-        tolerance = sdata["tolerance"]
-        arc       = sdata["arc"]
-        anim      = sdata["anim"]
-
-        # Calculate swing heading based on animation type
-        swing_h = self._calc_swing_heading(fh, anim, arc, prog)
-
-        # Damage
-        damage = base_damage * sdata["damage_mult"]
-        if is_finisher(weapon, step) and self.has_item("combo_master"):
+    def sword_hits(self, targets):
+        """Targets touched for the first time by this swing: (target, damage, direction x, y)."""
+        if self.swing_timer <= 0:
+            return []
+        m      = self.move
+        length = reach(self._weapon())
+        head, prog = self._heading()
+        damage = self._damage() * m["damage_mult"] * lerp(1.0, m.get("power", (1, 1))[0], self.power)
+        if self._is_finisher() and self.has_item("combo_master"):
             damage *= 1.5
-        if self.is_dash_strike and is_finisher(weapon, step):
-            damage = base_damage * 1.8  # dash-strike finisher override
 
-        if is_heavy(weapon, step):
-            damage *= lerp(1.0, sdata["full_damage"], self.heavy_power)
+        if m["anim"] == "spin":                 # every turn can hit again
+            turn = int(prog * self.turns)
+            if turn != self._turn:
+                self.hit_ids = set()
+            self._turn = turn
 
-        for v in targets:
-            if v.id in self.hit_ids: continue
-            dvx = v.x - self.x; dvy = v.y - self.y
-            if math.hypot(dvx, dvy) < reach + max(0, v.radius - 14):    # a bear is hard to miss
-                vh = math.degrees(math.atan2(dvy, dvx))
-                if abs(angle_diff(swing_h, vh)) < tolerance:
-                    self.hit_ids.add(v.id)
-                    hits.append((v, damage, *normalize(dvx, dvy)))
-        return hits
+        hits = []
+        if m.get("blast"):                      # lands somewhere and hits everything around that spot
+            leap = m["anim"] == "leap"
+            if self.swing_timer > (1 if leap else self.swing_total // 2):
+                return []
+            bx, by = self.blast_spot()
+            if leap:
+                self.landed = True
+            for v in targets:
+                if v.id not in self.hit_ids and math.hypot(v.x - bx, v.y - by) < m["blast"] + v.radius:
+                    hits.append(v)
+        else:
+            for v in targets:
+                dvx, dvy = v.x - self.x, v.y - self.y
+                if v.id not in self.hit_ids and math.hypot(dvx, dvy) < length + v.radius:
+                    if abs(angle_diff(head, math.degrees(math.atan2(dvy, dvx)))) < m["tolerance"]:
+                        hits.append(v)
+        self.hit_ids.update(v.id for v in hits)
+        return [(v, damage, *normalize(v.x - self.x, v.y - self.y)) for v in hits]
+
+    def blast_spot(self):
+        """Where an overhead blow comes down."""
+        if self.move["anim"] == "leap":
+            return self.x, self.y
+        far = reach(self._weapon()) - 10
+        return self.x + self.fx * far, self.y + self.fy * far
 
     def hit_power(self):
         """(impact, stance damage) of the current attack, see stance.py."""
         weapon = self._weapon()
-        if self.charge_timer > 0:
+        if not self.swing_timer:                # dash attack
             return weapon["impact"], weapon["stance"]
-        data   = combo_step_data(weapon, self.combo_step)
-        stance = weapon["stance"] * data.get("stance_mult", 1.0)
-        if is_heavy(weapon, self.combo_step):
-            stance *= lerp(0.7, 1.3, self.heavy_power)
-        return weapon["impact"] + data.get("impact_bonus", 0), stance
+        m = self.move
+        stance = weapon["stance"] * m.get("stance_mult", 1.0) * lerp(1.0, m.get("power", (1, 1))[1], self.power)
+        return weapon["impact"] + m.get("impact_bonus", 0), stance
 
-    def _calc_swing_heading(self, fh, anim, arc, prog):
-        """Calculate the current swing angle based on animation type."""
-        half = arc / 2
-        if anim == "sweep_right":
-            return fh - half + prog * arc
-        elif anim == "sweep_left":
-            return fh + half - prog * arc
-        elif anim == "wide_sweep":
-            return fh - half + prog * arc
-        elif anim in ("thrust", "stab", "overhead"):
-            return fh
-        return fh
-    
-    def charge_hits(self, targets):
-        """Hit detection during the charge dash itself."""
-        if self.charge_timer <= 0:
+    def dash_hits(self, targets):
+        """Hits during the dash attack: the weapon points forward."""
+        if self.dash_timer <= 0:
             return []
-        hits = []
-        weapon = self._weapon()
-        base_damage = (weapon["damage"] + get_bonus_damage(self.save)) * weapon["charge_damage_mult"]
-        reach = 52
+        hits   = []
+        damage = self._damage() * self._weapon()["dash_damage"]
+        length = reach(self._weapon())
         for v in targets:
-            if v.id in self.hit_ids:
-                continue
-            dist = math.hypot(v.x - self.x, v.y - self.y)
-            if dist < reach + max(0, v.radius - 14):
-                # Check if enemy is roughly in front of us
-                dvx, dvy = normalize(v.x - self.x, v.y - self.y)
-                dot = dvx * self.fx + dvy * self.fy
-                if dot > 0.0:   # enemy is in front
-                    self.hit_ids.add(v.id)
-                    hits.append((v, base_damage, self.fx, self.fy))
+            dvx, dvy = v.x - self.x, v.y - self.y
+            dist     = math.hypot(dvx, dvy)
+            if v.id not in self.hit_ids and dist < length + v.radius and dvx * self.fx + dvy * self.fy > 0.8 * dist:
+                self.hit_ids.add(v.id)
+                hits.append((v, damage, self.fx, self.fy))
         return hits
 
     # ── Drawing ───────────────────────────────────────────────────────────────
-    def _sprite_frame(self, blocking):
-        """Pick the sprite frame that belongs to the current game state."""
+    def _pose(self):
+        """What to show: (animation, frame, facing x, y, blade angle, blade pitch).
+        Pitch: 0 = level, 90 = straight up, below 0 = pointing down."""
         self.walker.update(self.x, self.y)
         step   = int(self.walker.phase)
         moving = math.hypot(self.move_dx, self.move_dy) > 0.1
+        two    = self._weapon().get("two_handed", False)
+        swing, windup = ("swing2", "windup2") if two else ("swing", "windup")
+        fx, fy = self.fx, self.fy
+        fh     = math.degrees(math.atan2(fy, fx))
+        m      = self.move
 
-        if not self.alive:                                state = "death"
-        elif self.flinch_timer > 0:                       state = "hurt"
-        elif self.dodge_timer > 0 or self.is_charging:    state = "dash"
-        elif self.combo_timer > 0:                        state = "swing"
-        elif self.finisher_windup > 0 or self.heavy_hold: state = "windup"
-        elif blocking:                                    state = "block"
-        else:                                             state = "walk" if moving else "idle"
-
+        if not self.alive:                           state = "death"
+        elif self.windup or self.charging:           state = windup
+        elif self.swing_timer:                       state = swing
+        elif self.dash_timer:                        state = "lunge"
+        elif self.stunned or self.flinch_timer:      state = "hurt"
+        elif self.dodge_timer:                       state = "dash"
+        elif self.kind == "special" and two and self.recover: state = "smash"
+        elif self.blocking:                          state = "block"
+        else:                                        state = "walk" if moving else "idle"
         self.anim_tick  = self.anim_tick + 1 if state == self.anim_state else 0
         self.anim_state = state
         t = self.anim_tick
 
-        if state == "swing":
-            # The arm follows the real swing, for every weapon and combo step
-            weapon = self._weapon()
-            sdata  = combo_step_data(weapon, self.combo_step)
-            prog   = ease_in_out(1.0 - self.combo_timer / sdata["swing_frames"])
-            fh     = math.degrees(math.atan2(self.fy, self.fx))
-            index  = graphics.swing_frame(
-                self._calc_swing_heading(fh, sdata["anim"], sdata["arc"], prog) - fh)
-        else:
-            index = {"death": min(5, t // 6), "hurt": 0, "dash": t // 5, "windup": min(1, t // 5),
-                     "block": 1 + step % 8 if moving else 0, "walk": step, "idle": t // 14}[state]
-        return graphics.frame("player", state, index, self.fx, self.fy)
+        if state == "death":  return "death", min(5, t // 6), fx, fy, None, 0
+        if state == "hurt":   return "hurt", 0, fx, fy, fh + 70, -25 if self.stunned else 20
+        if state == "dash":   return "dash", t // 5, fx, fy, fh + 165, 5
+        if state == "smash":  return "smash", 0, fx, fy, fh, -12
+        if state == "lunge":  return swing, 4, fx, fy, fh, 0
+        if state == "block":  return "block", 1 + step % 8 if moving else 0, fx, fy, fh - 80, 38
+        if state == windup:
+            shake = math.sin(self.tick * 1.9) * 4 if self.charging and self.charging >= m["charge"] else 0
+            if m["anim"] == "overhead" or m["anim"] == "leap":
+                return windup, min(1, t // 4), fx, fy, fh + 180 + shake, 48
+            if m["anim"] == "thrust":
+                return "windup", min(1, t // 4), fx, fy, fh, 0
+            back = (m["arc"] / 2 + 25 if m["anim"] != "spin" else 110) * (1 if m["anim"] == "sweep_left" else -1)
+            return swing, graphics.swing_frame(back), fx, fy, fh + back + shake, 0
+        if state == swing:
+            head, prog = self._heading()
+            if m["anim"] == "spin":                  # the whole body turns along
+                a = math.radians(head)
+                return swing, 4, math.cos(a), math.sin(a), head, 0
+            if m["anim"] == "leap":
+                up = prog < 0.7
+                return (windup, 1, fx, fy, fh + 180, 60) if up else (swing, 4, fx, fy, fh, 90 * (1 - prog) / 0.3)
+            if m["anim"] == "overhead":
+                down = min(1.0, prog * 2)            # it lands halfway, then the hit counts
+                return (windup, 1, fx, fy, fh, 90 + 40 * (1 - down * 2)) if down < 0.5 else (swing, 4, fx, fy, fh, 90 * (1 - down) * 2)
+            return swing, graphics.swing_frame(head - fh), fx, fy, head, 0
+        # Carried at rest: a big weapon over the shoulder, a small one low at your side
+        index = step if state == "walk" else t // 14
+        return (state, index, fx, fy, fh + 185, 58) if two else (state, index, fx, fy, fh + 18, -38)
 
-    def draw(self, surface, cam_x, cam_y, block):
-        sx = int(self.x - cam_x); sy = int(self.y - cam_y)
-        weapon   = self._weapon()
-        shield   = self._shield()
-        blocking = bool(block and self._can_block())
+    def draw(self, surface, cam_x, cam_y):
+        sx, sy = int(self.x - cam_x), int(self.y - cam_y)
+        weapon = self._weapon()
+        shield = self._shield()
+        anim, index, fx, fy, yaw, pitch = self._pose()
 
         glow = None
         if self.alive and self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
             glow = graphics.WHITE_FLASH
-        elif self.guard_break_timer > 0 and (self.guard_break_timer // 3) % 2 == 0:
-            glow = (130, 90, 0)
-        img = self._sprite_frame(blocking)
+        elif self.stunned and (self.stun_timer // 4) % 2 == 0:
+            glow = (110, 80, 0)
 
-        def draw_body():
-            graphics.draw_sprite(surface, img, sx, sy, self.scale_x, self.scale_y, glow)
+        lift = 0
+        if self.airborne:
+            lift = int(math.sin((1 - self.swing_timer / self.swing_total) * math.pi) * self.move["height"])
+        graphics.draw_shadow(surface, sx, sy, 17 if lift < 20 else 13)
 
-        def draw_weapon(end, start=(sx, sy), golden=False):
-            graphics.draw_weapon(surface, self.save.get("main_hand", "sword"), start, end, golden)
-            if end[1] < start[1] - 4:       # points away from the camera: body goes in front
-                draw_body()
+        full   = bool(self.charging and self.charging >= self.move["charge"])
+        parts  = []                                  # (depth, draw): behind or in front of the body
+        size   = (self.scale_x, self.scale_y)
+        length = weapon["length"]
+        tip    = None
+        if yaw is not None:
+            hx, hy, depth = graphics.hand("player", anim, index, fx, fy, 1, *size)
+            grip  = (sx + hx, sy + hy - lift)
+            tip   = graphics.blade_tip(grip, yaw, pitch, length)
+            depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
+            fist  = "steel" if (self.save.get("armor") or {}).get("body") == "plate_armor" else "skin"
+            key   = self.save.get("main_hand", "sword")
+            parts.append((depth, lambda: graphics.draw_held(surface, key, grip, tip, fist, golden=full)))
+        if shield and yaw is not None:
+            hx, hy, depth = graphics.hand("player", anim, index, fx, fy, -1, *size)
+            parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
+                surface, int(sx + hx), int(sy + hy + 8), shield["color"], shield["color_rim"])))
 
-        graphics.draw_shadow(surface, sx, sy, 17)
-        draw_body()
+        for depth, draw in parts:
+            if depth < 0: draw()
+        graphics.draw_sprite(surface, graphics.frame("player", anim, index, fx, fy), sx, sy - lift, *size, glow)
+        for depth, draw in sorted((p for p in parts if p[0] >= 0), key=lambda p: p[0]):
+            draw()
 
-        # Charge glow of a finisher or heavy attack
-        fw     = self.finisher_windup if is_finisher(weapon, self.windup_step) else self.heavy_hold
-        charge = 0.0
-        if fw > 0:
-            if self.heavy_hold:
-                charge = min(1.0, self.heavy_hold / weapon["heavy"]["charge_frames"])
-            else:
-                charge = max(0.0, 1.0 - fw / combo_step_data(weapon, self.windup_step)["windup"])
-            glow_r     = max(4, int(18 + charge * 14))
-            glow_alpha = int(max(0, min(255, charge * 220)))
-            puls       = abs(math.sin(fw * 0.6))
-            g_kl       = (255, max(0, min(255, int(180 + puls * 75))), 50, glow_alpha)
-            gs = pygame.Surface((glow_r * 2 + 4, glow_r * 2 + 4), pygame.SRCALPHA)
-            pygame.draw.circle(gs, g_kl, (glow_r + 2, glow_r + 2),
-                               glow_r, max(2, int(charge * 6)))
-            surface.blit(gs, (sx - glow_r - 2, sy - glow_r - 2))
+        if self.swing_timer and self.alive:
+            self._draw_trail(surface, sx, sy)
+        elif self.dash_timer:
+            graphics.draw_stab(surface, sx, sy, fx, fy, reach(weapon), 1 - self.dash_timer / CHARGE_FRAMES)
+        elif full:
+            graphics.draw_glint(surface, *tip, 0.4 + 0.15 * math.sin(self.tick * 0.5))
+        if self.stunned:
+            graphics.draw_stars(surface, sx, sy - 40, 15)
 
-        fh  = math.degrees(math.atan2(self.fy, self.fx))
+    def _draw_trail(self, surface, sx, sy):
+        m      = self.move
+        length = reach(self._weapon())
+        head, prog = self._heading()
+        heavy  = self._is_finisher() or self._weapon()["impact"] >= 3
+        if m["anim"] in ("sweep_right", "sweep_left", "spin"):
+            fh    = math.degrees(math.atan2(self.fy, self.fx))
+            start = fh - 60 if m["anim"] == "spin" else fh + (m["arc"] / 2 if m["anim"] == "sweep_left" else -m["arc"] / 2)
+            fade  = 1.0 if m["anim"] == "spin" else 1.0 - prog * 0.35
+            graphics.draw_slash(surface, sx, sy, start, head, length, fade, heavy=heavy)
+        elif m["anim"] == "thrust":
+            graphics.draw_stab(surface, sx, sy, self.fx, self.fy, length, prog)
+        elif m["anim"] == "overhead" and prog >= 0.5:
+            bx, by = self.blast_spot()
+            graphics.draw_shockwave(surface, int(sx + bx - self.x), int(sy + by - self.y),
+                                    m["blast"] * min(1.0, 0.5 + (prog - 0.5) * 2), int(230 * (1.2 - prog)))
 
-        # Charge visual — weapon thrust forward
-        if not self.alive:
-            pass
-        elif self.charge_timer > 0:
-            reach_c = 55 + (CHARGE_FRAMES - self.charge_timer) * 3
-            ex = sx + int(self.fx * reach_c)
-            ey = sy + int(self.fy * reach_c)
-            draw_weapon((ex, ey), golden=True)
-
-        elif self.combo_timer > 0:
-            step  = self.combo_step
-            sdata = combo_step_data(weapon, step)
-            prog  = ease_in_out(1.0 - self.combo_timer / sdata["swing_frames"])
-            arc   = sdata["arc"]
-            anim  = sdata["anim"]
-            reach_t = weapon["reach"] * sdata.get("reach_mult", 1.0)
-            if self.is_dash_strike and is_finisher(weapon, step):
-                reach_t *= 1.15
-
-            half    = arc / 2
-            zh      = self._calc_swing_heading(fh, anim, arc, prog)
-            rad     = math.radians(zh)
-
-            # Weapon line
-            ex  = sx + math.cos(rad) * reach_t
-            ey  = sy + math.sin(rad) * reach_t
-            draw_weapon((ex, ey), golden=self.is_dash_strike)
-
-            # Trail effects based on animation type
-            if anim in ("sweep_right", "sweep_left", "wide_sweep") and prog > 0.05:
-                graphics.draw_slash(surface, sx, sy, self._calc_swing_heading(fh, anim, arc, 0.0), zh, reach_t,
-                                    1.0 - prog * 0.35, heavy=is_heavy(weapon, step) or weapon["impact"] >= 3)
-
-            elif anim in ("thrust", "stab"):
-                # Forward thrust trail
-                flits_kl = (255, 220, 50) if self.is_dash_strike else (255, 255, 200)
-                for dist_l in range(0, int(reach_t), 7):
-                    alpha = int(200 * (1 - dist_l / reach_t) * prog)
-                    r_l   = max(1, int((9 if self.is_dash_strike else 7)
-                                      * (1 - dist_l / reach_t) * prog))
-                    px2   = sx + math.cos(rad) * dist_l
-                    py2   = sy + math.sin(rad) * dist_l
-                    seg   = pygame.Surface((r_l * 2 + 2, r_l * 2 + 2), pygame.SRCALPHA)
-                    pygame.draw.circle(seg, (*flits_kl, alpha), (r_l + 1, r_l + 1), r_l)
-                    surface.blit(seg, (int(px2) - r_l - 1, int(py2) - r_l - 1))
-
-            elif anim == "overhead":
-                # Overhead smash — impact ring effect
-                impact_r = int(reach_t * 0.6 * prog)
-                if impact_r > 4:
-                    impact_alpha = int(180 * (1 - prog * 0.5))
-                    gs = pygame.Surface((impact_r * 2 + 4, impact_r * 2 + 4), pygame.SRCALPHA)
-                    pygame.draw.circle(gs, (255, 200, 100, impact_alpha),
-                                       (impact_r + 2, impact_r + 2), impact_r, 3)
-                    surface.blit(gs, (int(ex) - impact_r - 2, int(ey) - impact_r - 2))
-
-        elif self.finisher_windup > 0 or self.heavy_hold:
-            # Weapon pulled back; trembles at full charge
-            back = math.radians(fh + 145 + (math.sin(self.tick * 1.9) * 4 if charge >= 1 else 0))
-            tip  = 52 if weapon["impact"] >= 3 else 40
-            end  = (sx + math.cos(back) * tip, sy + math.sin(back) * tip)
-            draw_weapon(end, golden=self.heavy_hold > 0 and charge >= 1)
-            if self.heavy_hold and charge >= 1:
-                graphics.draw_glint(surface, end[0], end[1] - 7, 0.35 + 0.15 * math.sin(self.tick * 0.5))
-
-        elif blocking and not shield:
-            # Weapon held across the body
-            side_x, side_y = self.fy, -self.fx
-            start = (sx + self.fx * 16 - side_x * 30, sy + self.fy * 14 - side_y * 30 - 3)
-            graphics.draw_weapon(surface, self.save.get("main_hand", "sword"),
-                                 start, (start[0] + side_x * 52, start[1] + side_y * 52))
-            if self.fy < -0.3:
-                draw_body()
-
-        else:
-            # Idle weapon position
-            rest = math.radians(fh + 40)
-            draw_weapon((sx + math.cos(rest) * 22, sy + math.sin(rest) * 22))
-
-        if blocking and shield and self.alive:
-            sh = math.radians(fh - 35)
-            graphics.draw_shield(surface, int(sx + math.cos(sh) * 22), int(sy + math.sin(sh) * 22),
-                                 shield["color"], shield["color_rim"])
+    def draw_status(self, surface, cam_x, cam_y):
+        """Dodge slots and stance, right under your feet where you are looking anyway."""
+        sx, sy = int(self.x - cam_x), int(self.y - cam_y) + graphics.FEET + 10
+        n = self.dodge_max
+        for i in range(n):
+            x    = sx - n * 6 + i * 12
+            red  = self.no_dodge_flash and (self.no_dodge_flash // 4) % 2 == 0
+            edge = (220, 60, 50) if red else (14, 12, 24)
+            pygame.draw.rect(surface, edge, (x, sy, 12, 6))
+            pygame.draw.rect(surface, (44, 54, 72), (x + 2, sy + 2, 8, 2))
+            if i < self.dodges:
+                pygame.draw.rect(surface, (150, 214, 255), (x + 2, sy + 2, 8, 2))
+            elif i == self.dodges:                   # the slot that is coming back
+                part = 1 - min(1.0, self.dodge_refill / DODGE_REFILL)
+                pygame.draw.rect(surface, (86, 124, 164), (x + 2, sy + 2, int(8 * part), 2))
+        if self.stunned or self.blocking or self.stance.value < self.stance.max:
+            part = 0.0 if self.stunned else self.stance.value / self.stance.max
+            color = (255, 226, 110) if part > 0.35 else (255, 120, 60)
+            pygame.draw.rect(surface, (14, 12, 24), (sx - 22, sy + 8, 44, 6))
+            pygame.draw.rect(surface, color, (sx - 20, sy + 10, int(40 * part), 2))
+        if self.charging:
+            part = min(1.0, self.charging / self.move["charge"])
+            pygame.draw.rect(surface, (14, 12, 24), (sx - 22, sy + 15, 44, 6))
+            pygame.draw.rect(surface, (255, 246, 190) if part >= 1 else (232, 160, 70),
+                             (sx - 20, sy + 17, int(40 * part), 2))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1088,8 +1022,7 @@ class Enemy:
 
             elif self.wolf_state == "windup":
                 self.wolf_glow = 1.0 - self.wolf_timer / WOLF_WINDUP_T
-                if self.wolf_timer == GLINT_LEAD - 9:
-                    self._show_glint()
+                self._time_glint(self.wolf_timer + max(0, dist - 44) / WOLF_SPEED)
                 self._move(-self.fx * 0.8, -self.fy * 0.8, is_blocked)
                 self.scale_x = lerp(self.scale_x, 0.65, 0.15)
                 self.scale_y = lerp(self.scale_y, 1.5,  0.15)
@@ -1107,6 +1040,8 @@ class Enemy:
 
             elif self.wolf_state == "dash":
                 self.wolf_glow = lerp(self.wolf_glow, 0.0, 0.2)
+                if not self.wolf_hit_player:
+                    self._time_glint(max(0, dist - 44) / WOLF_SPEED)
                 self._move(self.wolf_dash_dx, self.wolf_dash_dy, is_blocked)
                 if dist < 44 and player_flinch_cd <= 0 and not self.wolf_hit_player:
                     self.wolf_hit_player = True
@@ -1231,12 +1166,19 @@ class Enemy:
     def _start_leap(self):
         self.wolf_state = "windup"
         self.wolf_timer = self.edef["windup_frames"]
+        self.glint_shown = False
         sound.play("growl")
 
     def _show_glint(self):
         """Tell the player: a parry works now."""
         self.glint = 14
         sound.play("glint")
+
+    def _time_glint(self, frames_left):
+        """Flash once, a fixed time before a leap or charge reaches the player."""
+        if not self.glint_shown and frames_left <= GLINT_LEAD:
+            self.glint_shown = True
+            self._show_glint()
 
     def _update_patrol(self, is_blocked):
         if self.sleeping:
@@ -1319,7 +1261,7 @@ class Enemy:
                 anim, index = "aim", 3 * (1 - self.aim_timer / (self.edef["aim_frames"] + 1))
         elif self.anim_timer > 0:
             anim, index = "swing", graphics.swing_frame(self._swing_angle())
-        return graphics.frame(who, anim, index, self.fx, self.fy)
+        return who, anim, index
 
     def _swing_angle(self):
         """Sword angle relative to facing during a melee attack."""
@@ -1342,25 +1284,24 @@ class Enemy:
             glow = (int(130 * g), int(90 * g), int(20 * g))
         # A sleeping wolf already lies flat; squashing it again looks wrong
         qx, qy = (1.0, 1.0) if self.sleeping else (self.scale_x, self.scale_y)
-        img = self._sprite_frame()
-
-        def draw_body():
-            graphics.draw_sprite(surface, img, sx, sy, qx, qy, glow)
-
-        graphics.draw_shadow(surface, sx, sy, r + 4)
-        draw_body()
-
+        who, anim, index = self._sprite_frame()
+        sword = None
         if self.edef["ai"] == "melee":
             fh = math.degrees(math.atan2(self.fy, self.fx))
-            if self.broken:             angle, reach = fh + 75, 40 if heavy else 30
-            elif self.windup_timer > 0: angle, reach = fh - 125, 52 if heavy else 42
-            elif self.anim_timer > 0:   angle, reach = fh + self._swing_angle(), 62 if heavy else 52
-            else:                       angle, reach = fh + 35, 48 if heavy else 25
-            a   = math.radians(angle)
-            end = (sx + math.cos(a) * reach, sy + math.sin(a) * reach)
-            graphics.draw_sword(surface, (sx, sy), end, heavy=heavy)
-            if end[1] < sy - 4:
-                draw_body()
+            if self.broken:             yaw, pitch = fh + 40, -40
+            elif self.windup_timer > 0: yaw, pitch = fh - 125, 0
+            elif self.anim_timer > 0:   yaw, pitch = fh + self._swing_angle(), 0
+            else:                       yaw, pitch = fh + 18, -38
+            hx, hy, depth = graphics.hand(who, anim, index, self.fx, self.fy, 1, qx, qy)
+            grip   = (sx + hx, sy + hy)
+            tip    = graphics.blade_tip(grip, yaw, pitch, self.edef["blade"])
+            depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
+            sword  = lambda: graphics.draw_held(surface, "axe" if heavy else "sword", grip, tip,
+                                                "steel" if heavy else "skin")
+        graphics.draw_shadow(surface, sx, sy, r + 4)
+        if sword and depth < 0: sword()
+        graphics.draw_sprite(surface, graphics.frame(who, anim, index, self.fx, self.fy), sx, sy, qx, qy, glow)
+        if sword and depth >= 0: sword()
 
         if self.sleeping:
             bob = int(math.sin(pygame.time.get_ticks() * 0.0015) * 5)
@@ -1510,6 +1451,12 @@ class Boss:
         self.glint = 14
         sound.play("glint")
 
+    def _time_glint(self, frames_left):
+        """Flash once, a fixed time before a leap or charge reaches the player."""
+        if not self.glint_shown and frames_left <= GLINT_LEAD:
+            self.glint_shown = True
+            self._show_glint()
+
     def update(self, sp_x, sp_y, is_blocked, player_facing_angle,
                player_blocking, player_flinch_cd):
         dvx  = sp_x - self.x; dvy = sp_y - self.y
@@ -1617,8 +1564,7 @@ class Boss:
         elif self.state == "charge_windup":
             ca = self._atk["charge"]
             windup_total = self._charge_windup_frames()
-            if self.state_timer == GLINT_LEAD - 9:      # it needs about 9 frames to reach you
-                self._show_glint()
+            self._time_glint(self.state_timer + max(0, dist - self.radius - 30) / ca["speed"])
             self._move(-self.fx * 0.5, -self.fy * 0.5, is_blocked)
             self.scale_x = lerp(self.scale_x, 0.6, 0.12)
             self.scale_y = lerp(self.scale_y, 1.6, 0.12)
@@ -1638,6 +1584,8 @@ class Boss:
         elif self.state == "charge":
             ca = self._atk["charge"]
             self._move(self.charge_dx, self.charge_dy, is_blocked)
+            if not self.charge_hit_player:
+                self._time_glint(max(0, dist - self.radius - 30) / ca["speed"])
             if (dist < self.radius + 30 and not self.charge_hit_player
                     and player_flinch_cd <= 0):
                 self.charge_hit_player = True
@@ -1758,6 +1706,7 @@ class Boss:
 
     def _start_charge(self):
         self.state       = "charge_windup"
+        self.glint_shown = False
         self.state_timer = self._charge_windup_frames()
         self.charge_dx   = 0.0; self.charge_dy = 0.0
 

@@ -46,7 +46,7 @@ ITEMS = {
     },
     "marathon_runner": {
         "name":        "Marathon Runner",
-        "description": "Sprinting costs no stamina",
+        "description": "You sprint 15% faster",
         "type":        "passive",
         "rarity":      "common",
         "color":       (80, 200, 120),

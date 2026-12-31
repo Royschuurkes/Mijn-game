@@ -17,11 +17,12 @@ HELP = [
     "9 slow motion  0 endless health",
     "H hide this",
     "",
-    "Left click      combo",
-    "Hold left       heavy attack",
-    "Right click     block, or parry",
-    "                on the flash",
-    "Space dodge     Shift sprint",
+    "Left          combo",
+    "Right         block, parry on flash",
+    "  (hammer)    hold: heavy blow",
+    "Right + left  special attack",
+    "  (shield)    no special",
+    "Space dodge   Shift sprint",
 ]
 
 
@@ -64,7 +65,7 @@ class CombatLab(ForestScene):
         keys = list(WEAPONS)
         now  = self.save.get("main_hand", "sword")
         self.save["main_hand"] = keys[(keys.index(now) + 1) % len(keys)] if now in keys else keys[0]
-        self.player._stop_swing()
+        self.player._stop_move()
 
     def _handle_events(self, events):
         rest = []
@@ -98,20 +99,19 @@ class CombatLab(ForestScene):
         elif not sp.alive:                  # get back up instead of the death screen
             self.falls += 1
             sp.hp      = sp.hp_max
-            sp.stamina = sp.stamina_max
             sp.flinch_cooldown = 120
             self.flash.start(200)
 
     def _draw_hud(self):
         super()._draw_hud()
         weapon = WEAPONS[self.save.get("main_hand", "sword")]["name"]
-        shield = "" if not self.player._has_shield() else " + shield"
+        shield = "" if not self.player._shield() else " + shield"
         lines  = [weapon + shield, f"Falls: {self.falls}", self.info]
         lines += [name for name, on in (("SLOW MOTION", self.slow), ("ENDLESS HEALTH", self.endless)) if on]
         for i, text in enumerate(lines):
-            self.screen.blit(self.font_s.render(text, True, (232, 214, 170)), (10, 94 + i * 17))
+            self.screen.blit(self.font_s.render(text, True, (232, 214, 170)), (10, 78 + i * 17))
         if self.show_help:
-            box = pygame.Surface((300, len(HELP) * 17 + 12), pygame.SRCALPHA)
+            box = pygame.Surface((334, len(HELP) * 17 + 12), pygame.SRCALPHA)
             box.fill((14, 18, 26, 150))
             for i, text in enumerate(HELP):
                 box.blit(self.font_s.render(text, True, (206, 212, 220)), (8, 6 + i * 17))

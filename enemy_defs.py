@@ -24,7 +24,7 @@ ENEMIES = {
         "dash_frames":     28,
         "dash_speed_mult": 1.9,    # multiplier on DODGE_SPEED
         "recovery_frames": 100,
-        "damage_mult":     1.2,    # multiplier on ENEMY_MELEE_DAMAGE
+        "damage_mult":     1.4,    # multiplier on ENEMY_MELEE_DAMAGE: three bites and you are dead
     },
 
     "melee": {
@@ -44,6 +44,7 @@ ENEMIES = {
 
         # Melee AI parameters
         "reach":           64,     # starts its attack from here
+        "blade":           40,     # length of the sword
         "hit_range":       68,     # the blade hits up to here
         "attack_cooldown": 95,
         "windup_frames":   28,
@@ -93,7 +94,8 @@ ENEMIES = {
 
         # Melee AI parameters
         "reach":           74,
-        "hit_range":       80,
+        "blade":           50,
+        "hit_range":       82,
         "attack_cooldown": 85,
         "windup_frames":   36,
         "lunge":           5.5,

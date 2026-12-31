@@ -11,9 +11,9 @@ from art_render import DIRS, SWING_ANGLES, ball, rotate, cone, render_layer
 
 class Pose:
     """Works out where every body part is in one frame."""
-    def __init__(self, step=None, breath=0., lean=0., hand=None, twist=0., fall=0., hands=None, crouch=0.):
+    def __init__(self, step=None, breath=0., lean=0., hand=None, twist=0., fall=0., hands=None, crouch=0., both=False):
         """step: walk phase 0..1 | hand: sword angle in degrees | hands: fixed spot (right, left)
-        crouch: bent knees | fall: 0..1 dying"""
+        both: second hand on the same weapon | crouch: bent knees | fall: 0..1 dying"""
         self.lean, self.twist, self.fall = lean, twist, fall
         wave = math.sin(step * 2 * math.pi) if step is not None else 0
         self.z0 = breath + abs(wave) * 1.3 - crouch
@@ -30,6 +30,7 @@ class Pose:
         elif hand is not None:
             a = math.radians(hand)
             r, l = (math.cos(a) * 9.5, math.sin(a) * 9.5, 16), (2.5, -7, 14)
+            if both: l = (math.cos(a) * 5, math.sin(a) * 5, 16)
             self.hand = {1: (r[0] + self.top, r[1], r[2] + self.z0), -1: (l[0] + self.top, l[1], l[2] + self.z0)}
         else:
             self.hand = {1: self.pt(3 - wave * 1.8, 6.6, 12), -1: self.pt(1 + wave * 3, -6.6, 12)}
@@ -147,6 +148,10 @@ ANIMS = {
     # first frame stands still, the rest walks with the weapon raised
     "block":  [dict(hands=HANDS_BLOCK, crouch=1, lean=.1)] + [dict(step=i / 8, hands=HANDS_BLOCK, crouch=1, lean=.2) for i in range(8)],
     "windup": [dict(hands=((-6, 5.5, 20), (5, -5, 16)), twist=.5, crouch=h, lean=-.1) for h in (1.6, 2)],
+    # two-handed weapons
+    "swing2":  [dict(hand=h, twist=math.radians(h) * .3, lean=.5, both=True) for h in SWING_ANGLES],
+    "windup2": [dict(hands=((-4, 6, 22.5), (-1.4, 5.2, 20)), twist=.35, crouch=h, lean=-.2) for h in (1, 2)],
+    "smash":   [dict(hands=((10, 1.5, 12), (6.5, .5, 14)), crouch=4.5, lean=1)],
     "death": [dict(fall=v) for v in (.12, .3, .55, .8, .95, 1)],
 }
 

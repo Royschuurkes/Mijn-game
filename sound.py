@@ -159,6 +159,9 @@ def _gen_heavy_swing():
 def _gen_glint():
     return _mix(_sine(2350, 0.14, volume=0.22), _sine(3520, 0.1, volume=0.12))
 
+def _gen_denied():
+    return _mix(_sine(170, 0.09, volume=0.3), _sine(120, 0.12, volume=0.25))
+
 def _gen_growl():
     rumble = _mix(_sweep(120, 72, 0.4, volume=0.55), _sweep(171, 98, 0.4, volume=0.3), _noise(0.4, volume=0.1))
     return [s * (0.6 + 0.4 * math.sin(i * 0.012)) for i, s in enumerate(rumble)]
@@ -195,6 +198,7 @@ class SoundManager:
             "heavy_swing":     _make_sound(_gen_heavy_swing()),
             "glint":           _make_sound(_gen_glint()),
             "growl":           _make_sound(_gen_growl()),
+            "denied":          _make_sound(_gen_denied()),
         }
         volumes = {
             "sword_swing_1":   0.55,
@@ -217,6 +221,7 @@ class SoundManager:
             "heavy_swing":     0.7,
             "glint":           0.45,
             "growl":           0.7,
+            "denied":          0.5,
         }
         for name, vol in volumes.items():
             self.sounds[name].set_volume(vol)

@@ -8,27 +8,26 @@ TILE = 48
 
 # ── Player stats ──────────────────────────────────────────────────────────────
 BASE_HP      = 100.0
-BASE_STAMINA = 84.0
 
 # ── Movement ──────────────────────────────────────────────────────────────────
 PLAYER_SPEED   = 3.0
 DODGE_SPEED    = 8.0
 DODGE_FRAMES   = 12
-DODGE_CD       = 38
+DODGE_CD       = 20
 CHARGE_SPEED  = 14.0
 CHARGE_FRAMES = 13
 SPRINT_SPEED   = 1.7
-SPRINT_STAMINA = 0.5
 
-# ── Stamina costs ─────────────────────────────────────────────────────────────
-STAMINA_DODGE        = 14
-STAMINA_SWORD        = 14
-STAMINA_REGEN_PCT    = 0.8
-STAMINA_DELAY        = 70
-STAMINA_SHIELD       = 12.0
-STAMINA_SHIELD_ARROW = 8.0
-PARRY_STAMINA        = 24      # stamina you get back for a parry
-GUARD_BREAK_TIMER    = 50
+# ── Dodge slots and your own stance ───────────────────────────────────────────
+DODGE_SLOTS  = 2        # to start with, gear adds more
+DODGE_WAIT   = 90       # frames without dodging before slots start to return
+DODGE_REFILL = 60       # frames per slot
+PLAYER_STANCE = 100.0   # worn down by blocking
+STANCE_DELAY  = 90      # frames without blocking a blow before it recovers
+STANCE_REGEN  = 0.5     # per frame
+STANCE_PER_HIT = 0.5    # part of the stance damage you deal that comes back to you
+PARRY_STANCE  = 35      # what a parry gives back, on top of one dodge slot
+PLAYER_STUN   = 55      # frames stunned when your stance breaks
 
 # ── Combat ────────────────────────────────────────────────────────────────────
 PLAYER_DAMAGE      = 25.0
@@ -106,10 +105,8 @@ def reset_save():
 
 # ── Stat helpers ──────────────────────────────────────────────────────────────
 def get_max_hp(save):       return BASE_HP
-def get_max_stamina(save):  return BASE_STAMINA
 _UPGRADE_DAMAGE = {0: 0, 1: 12, 2: 28, 3: 52}
 def get_bonus_damage(save):
     weapon = save.get("main_hand", "sword")
     tier   = save.get("weapon_upgrades", {}).get(weapon, 0)
     return _UPGRADE_DAMAGE.get(tier, 0)
-def get_bonus_dodge(save):  return 0.0

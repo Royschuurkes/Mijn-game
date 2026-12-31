@@ -8,7 +8,7 @@ import sound
 from armor import ARMOR, SLOTS, toggle_armor, worn
 from constants import SCREEN_H, SCREEN_W
 from items import ITEMS
-from weapons import SHIELDS, WEAPONS, combo_length
+from weapons import SHIELDS, WEAPONS
 
 LEFT_W, PAD, ROW_H, VISIBLE, LIST_Y = 270, 14, 28, 11, 40
 C_PANEL, C_BORDER, C_SLOT, C_SELECT = (26, 22, 17), (55, 48, 36), (35, 30, 22), (56, 48, 32)
@@ -200,14 +200,14 @@ class EquipMenu:
         if key in ARMOR:
             return [(d["effect"], C_GOOD), (d["drawback"], C_BAD), ("", C_DIM), (d["lore"], C_DIM)]
         if cat == "Weapon":
-            lines = [f"Damage {d['damage']:.0f}, reach {d['reach']}, combo {combo_length(d)} hits",
-                     f"Stamina per hit {d['stamina_cost']}, stance damage {d['stance']}",
-                     f"Impact {('light', 'medium', 'heavy')[d['impact'] - 1]}" + (", two-handed" if d.get("two_handed") else "")]
-            if d.get("can_block"):
-                lines.append(f"Block {d['block_stamina']:.0f} stamina, parry {d['parry_window']} frames")
-            return [(line, C_TEXT) for line in lines]
+            right = "charged blow" if d.get("charged") else "block and parry" if d["block"]["parry"] else "weak block"
+            both  = {"spin": "whirlwind", "leap": "earthquake"}.get(d.get("special", {}).get("anim"), "none")
+            return [(f"{d['class'].capitalize()}, damage {d['damage']:.0f}, stance damage {d['stance']}", C_TEXT),
+                    (f"Left: combo of {len(d['combo'])}", C_TEXT), (f"Right: {right}", C_TEXT),
+                    (f"Right + left: {both}", C_TEXT)]
         if cat == "Shield":
-            return [(f"Block {d['stamina_cost']:.0f} stamina, parry {d['parry_window']} frames", C_TEXT)]
+            return [(f"Stops {d['block']['reduction']:.0%} of a blow, easier to parry", C_TEXT),
+                    ("Takes the hand you need for special attacks", C_BAD)]
         lines = [(line, C_DIM) for line in d.get("description", "").split("\n")
                  if "[Q" not in line and "charges" not in line]
         if cat == "Active":
