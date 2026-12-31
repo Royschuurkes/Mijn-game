@@ -133,6 +133,20 @@ def draw_together(bodies):
     for body, out in zip(bodies, render([(b.figure(), b.size) for b in bodies])):
         img        = pygame.image.frombuffer(out.tobytes(), (body.size, body.size), "RGBA").convert_alpha()
         body.image = pygame.transform.scale(img, (body.size * 2, body.size * 2))
+        body.spots = list(body.shining())
+        if body.cast: body.shadow = _shadow(out, body.size, *body.cast)
+
+
+def _shadow(out, size, dx, dy):
+    """The silhouette laid flat on the ground: (picture, x, y compared to the feet). dx, dy: where it falls."""
+    y, x   = np.nonzero(out[..., 3])
+    height = np.maximum(0, size * GROUND - y)
+    x, y   = (x - size // 2 + height * dx).astype(np.int32), (height * dy + (y + height - size * GROUND) * .5).astype(np.int32)
+    x0, y0 = int(x.min()), int(y.min())
+    flat   = np.zeros((y.max() - y0 + 1, x.max() - x0 + 2, 4), np.uint8)
+    flat[y - y0, x - x0] = flat[y - y0, x - x0 + 1] = (6, 10, 22, 124)
+    img    = pygame.image.frombuffer(flat.tobytes(), flat.shape[1::-1], "RGBA").convert_alpha()
+    return pygame.transform.scale_by(img, 2), x0 * 2, y0 * 2
 
 
 def plan(bodies, load=0.0):
@@ -142,7 +156,7 @@ def plan(bodies, load=0.0):
     new = [b for b in bodies if b.image is None]
     if new: draw_together(new)
     waiting  = sorted((b for b in bodies if b.age * b.hurry >= 1), key=lambda b: -b.age * b.hurry)
-    crowd[:] = waiting[:3 if load < 7.5 else 2 if load < 10 else 1]
+    crowd[:] = waiting[:3 if load < 6.5 else 2 if load < 8.5 else 1]
 
 
 # ── Running ──────────────────────────────────────────────────────────────────
@@ -252,6 +266,7 @@ class Stranger:
         self.place, self.tick, self.speed = None, None, np.zeros(2)
         self._spots = {}
         self.image  = None
+        self.cast   = self.shadow = None        # where his shadow falls, and its picture (see atmosphere.py)
 
     def wear(self, armor):
         new = {slot: key for slot, key in (armor or {}).items() if key}
@@ -326,6 +341,8 @@ class Stranger:
         if self.cape: q += character.clasps(p, self.outfit["cloak"])
         return p.fall_over(q)
 
+    def shining(self): return []            # no eyes that glow in the dark, he is only human
+
     def picture(self):
         if self.image is None:
             draw_together([self] + crowd)
@@ -390,6 +407,9 @@ class Creature:
         self.age    = 0                                 # ticks since his last picture
         self.hurry  = 1
         self.image  = None
+        self.cast   = self.shadow = None                # where his shadow falls, and its picture
+        self.spots  = []                                # where they are on screen, see shining()
+        self.eyes   = []                                # (number of the ball, colour) of eyes that shine
 
     def update(self, x, y, angle, anim, spot=0.0, turn=.35):
         """Move along with the game, once per tick. spot: frame of the animation, may lie between two."""
@@ -454,7 +474,16 @@ class Creature:
             p   = np.array(p, np.float32) * (1.2 if self.who == "warden" else 1)
             old = self.hands.get(s, p)
             self.hands[s] = old + (p - old) * self.follow
+        balls     = [e[-1] for e in q if e[0] == "b"]
+        self.eyes = [(i, tuple(MAT[m][0])) for i, m in enumerate(balls) if m.startswith("eye")]
         return [(q, self.angle, self._glide)]
+
+    def shining(self):
+        """Eyes on screen compared to his feet: (x, y, colour). They may be hidden behind his head."""
+        for i, color in self.eyes:
+            x, y, z = self._bent(self.points[2][i])
+            x, y    = rotate(x, y, self.angle)
+            yield float(x) * 2, float(y * SP - z * CP) * 2, color
 
     def _glide(self, p):
         """Points of the body on their way from the last picture to this pose."""

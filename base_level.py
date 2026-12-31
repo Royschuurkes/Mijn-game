@@ -59,14 +59,6 @@ class BaseLevel(EquipMenu):
         """Draw the level-specific terrain tiles."""
         raise NotImplementedError
 
-    def _draw_decorations(self, surface, cam_x, cam_y):
-        """Draw level-specific decorations (campfires, etc.)."""
-        raise NotImplementedError
-
-    def _tall_objects(self, surface, cam_x, cam_y):
-        """Things characters can stand behind: list of (ground_y, draw_function)."""
-        return []
-
     def _draw_light(self, surface, cam_x, cam_y):
         """Level-specific lighting, drawn over the world. Override in subclass."""
         pass
@@ -778,6 +770,8 @@ class BaseLevel(EquipMenu):
         if armored:
             self.particles.sword_sparks(target.x, target.y, angle)
         self._jolt(target, nx, ny, impact, clank, dead)
+        if clank or impact >= 2:            # steel lights up the dark for a moment
+            self._light_flash(target.x, target.y, (96, 92, 70), 20 + 8 * min(4, int(impact)), 7)
         if clank:                           # it bounces off the armor
             self.particles.sword_sparks(target.x, target.y, angle + 180)
             sound.play("armor_clank")
@@ -816,6 +810,9 @@ class BaseLevel(EquipMenu):
             self._on_enemy_death(target)
             if is_boss:
                 self.boss = None
+
+    def _light_flash(self, x, y, color, radius=40, frames=8):
+        """Short burst of light. A level with darkness shows it."""
 
     def _bleed(self, target, angle, impact, spread, dead):
         """Blood flies the way the blow goes: a stab is a thin jet, a hammer makes a mess."""
@@ -882,6 +879,7 @@ class BaseLevel(EquipMenu):
         """The two-handed leap comes down."""
         self.bursts.append(graphics.Quake(sp.x, sp.y, sp.move["blast"]))
         self._ground_breaks(sp.x, sp.y, sp.move["blast"], 1.4)
+        self._light_flash(sp.x, sp.y, (128, 112, 80), 72, 14)
         self.shake.start(16, 22)
         self._camera_punch(1.10)
         sound.play("quake")
@@ -1144,6 +1142,7 @@ class BaseLevel(EquipMenu):
         self.particles.sword_sparks(sp.x, sp.y, angle)
         self.particles.sword_sparks(sp.x, sp.y, angle + 30)
         self.bursts.append(graphics.Burst(sp.x + nx * 22, sp.y + ny * 22, 70, (255, 250, 220)))
+        self._light_flash(sp.x + nx * 22, sp.y + ny * 22, (144, 144, 128), 64, 14)
         self.shake.start(6, 10)
         self.freeze.start(8)
         self._camera_punch(1.06)
@@ -1307,7 +1306,6 @@ class BaseLevel(EquipMenu):
             arrow.draw(surface, cam_x, cam_y)
         self.bursts = [b for b in self.bursts if b.draw(surface, cam_x, cam_y)]
 
-        self._draw_decorations(surface, cam_x, cam_y)
         self._draw_light(surface, cam_x, cam_y)
         if sp.alive:
             sp.draw_status(surface, cam_x, cam_y)

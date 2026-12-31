@@ -1006,7 +1006,7 @@ class Player:
         elif self.stunned and (self.stun_timer // 4) % 2 == 0:
             glow = (110, 80, 0)
 
-        graphics.draw_shadow(surface, sx, sy, 17 if lift < 20 else 13)
+        graphics.draw_shadow(surface, sx, sy, 17 if lift < 20 else 13, self.body.shadow, lift)
 
         full   = bool(self.charging and self.charging >= self.move["charge"])
         parts  = []                                  # (depth, draw): behind or in front of the body
@@ -1710,7 +1710,7 @@ class Enemy:
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
             sword  = lambda: graphics.draw_held(surface, "greatsword" if heavy else "sword", grip, tip,
                                                 "steel" if heavy else "skin")
-        graphics.draw_shadow(surface, sx, sy, r + 4)
+        graphics.draw_shadow(surface, sx, sy, r + 4, self.body.shadow)
         if sword and depth < 0: sword()
         graphics.draw_sprite(surface, image, sx, sy, qx, qy, glow, jolt=self.jolt)
         if sword and depth >= 0: sword()
@@ -2235,7 +2235,7 @@ class Boss:
             p    = 1.0 - self.state_timer / max(1, self._atk["melee"]["windup"])
             glow = (int(90 * p), int(24 * p), 0)
 
-        graphics.draw_shadow(surface, sx, sy, int((r + 14) * max(0.45, 1.0 - self.jump_height / 200)))
+        graphics.draw_shadow(surface, sx, sy, int((r + 14) * max(0.45, 1.0 - self.jump_height / 200)), self.body.shadow, self.jump_height)
         graphics.draw_sprite(surface, self.body.picture(), sx, body_sy, self.scale_x, self.scale_y, glow, squash=0.15, jolt=self.jolt)
 
         if self.state == "melee_attack":

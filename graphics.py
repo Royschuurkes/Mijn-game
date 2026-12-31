@@ -15,9 +15,6 @@ SCALE  = 2                      # screen pixels per art pixel
 FEET   = 12                     # feet are this far below an entity's centre
 SQUASH = 0.4                    # how much of the squash & stretch the sprites show
 
-NIGHT        = (156, 160, 192)  # moonlight: everything is multiplied by this
-PLAYER_LIGHT = (64, (99, 78, 14))
-FIRE_LIGHT   = (66, (99, 62, 0))
 OUTLINE      = (14, 12, 24)
 WHITE_FLASH  = (150, 150, 150)
 
@@ -77,10 +74,15 @@ def blade_tip(grip, yaw, pitch, length, even=0.0):
     return grip[0] + x * length, grip[1] + y * length
 
 
-def draw_shadow(surface, sx, sy, r):
-    s = pygame.Surface((r * 2, r), pygame.SRCALPHA)
-    pygame.draw.ellipse(s, (6, 10, 22, 120), s.get_rect())
-    surface.blit(s, (sx - r, sy + FEET - r // 2))
+def draw_shadow(surface, sx, sy, r, cast=None, lift=0):
+    """Dark spot under the feet. cast: (picture, x, y) of the long shadow, made in puppet.py."""
+    if cast:                                                # higher in the air: further away
+        surface.blit(cast[0], (sx + cast[1] + int(lift * 0.5), sy + FEET + cast[2] - int(lift * 0.3)))
+    key = ("shadow", r)
+    if key not in _cache:
+        _cache[key] = pygame.Surface((r * 2, r), pygame.SRCALPHA)
+        pygame.draw.ellipse(_cache[key], (6, 10, 22, 120), (0, 0, r * 2, r))
+    surface.blit(_cache[key], (sx - r, sy + FEET - r // 2))
 
 
 MOON = (0.6, -0.8)              # a blade that points this way catches the light
@@ -529,27 +531,46 @@ def draw_ground(surface, cam_x, cam_y, width, height):
     surface.set_clip(old)
 
 
-def draw_tree(surface, tx, ty, size, cam_x, cam_y):
+def _solid(img):
+    """The same picture without half-transparent pixels, stored in a way that draws much faster."""
+    out = pygame.Surface(img.get_size()).convert()
+    out.fill((255, 0, 255)); out.blit(img, (0, 0))
+    out.set_colorkey((255, 0, 255), pygame.RLEACCEL)
+    return out
+
+
+def draw_tree(surface, tx, ty, size, cam_x, cam_y, wind=0.0):
+    """wind: about -1..1, the crown bends along and the trunk stays."""
     seed    = (tx * 7349 + ty * 9151) % 97
     variant = 3 if seed % 11 == 0 else seed % 3             # variant 3 = rare autumn tree
     key     = ("tree", size, variant)
     if key not in _cache:
         img = _sheet(f"tree_{min(size, 2)}_{variant}")
         f   = SCALE if size <= 2 else size
-        _cache[key] = pygame.transform.scale(img, (img.get_width() * f, img.get_height() * f))
-    img = _cache[key]
+        _cache[key] = _solid(pygame.transform.scale(img, (img.get_width() * f, img.get_height() * f)))
+    bend = round(wind * 2.4)
+    img  = _cache[key]
+    if bend:
+        if (key, bend) not in _cache:
+            w, h = img.get_size()
+            bent = pygame.Surface((w + 16, h), pygame.SRCALPHA)
+            for y in range(0, h, 2):
+                bent.blit(img, (8 + round(bend * (1 - y / h) ** 1.3) * 2, y), (0, y, w, 2))
+            _cache[key, bend] = _solid(bent)
+        img = _cache[key, bend]
     surface.blit(img, img.get_rect(midbottom=(tx * TILE - cam_x + size * TILE // 2,
                                               (ty + size) * TILE - cam_y + 6 * size)))
 
 
-def _light_disc(r, color):
+def light_disc(r, color):
+    """Round light in steps, to add to something dark."""
     key = ("light", r, color)
     if key not in _cache:
         s = pygame.Surface((r * 2, r * 2))
         for i in range(12):
             c = [int(v * ((i + 1) / 12) ** 1.4) for v in color]
             pygame.draw.circle(s, c, (r, r), int(r * (1 - i / 12)))
-        _cache[key] = s
+        _cache[key] = s.convert()
     return _cache[key]
 
 
@@ -557,28 +578,3 @@ def draw_snore(surface, x, y):
     if "snore" not in _cache:
         _cache["snore"] = pygame.font.Font(None, 22).render("z z z", True, (160, 185, 255))
     surface.blit(_cache["snore"], (x - _cache["snore"].get_width() // 2, y))
-
-
-def draw_night(surface, cam_x, cam_y, tick, lights):
-    """Darken the world and add warm light. lights = [(x, y, (radius, color))]."""
-    if "night" not in _cache:                               # one big surface for every frame: making a new one is slow
-        _cache["night"] = pygame.Surface((SCREEN_W // 4, SCREEN_H // 4)).convert(), pygame.Surface((SCREEN_W, SCREEN_H)).convert()
-    dark, big = _cache["night"]
-    dark.fill(NIGHT)
-    flicker = int(math.sin(tick * 0.09) * 1.5 + math.sin(tick * 0.23))
-    for x, y, (r, color) in lights:
-        r += flicker
-        dark.blit(_light_disc(r, color), ((x - cam_x) // 4 - r, (y - cam_y) // 4 - r),
-                  special_flags=pygame.BLEND_RGB_ADD)
-    pygame.transform.scale(dark, (SCREEN_W, SCREEN_H), big)
-    surface.blit(big, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
-
-
-def draw_fireflies(surface, cam_x, cam_y, tick, map_w, map_h):
-    for i in range(24):
-        t = tick * 0.006 + i * 2.4
-        if math.sin(t * 5 + i) <= 0:
-            continue
-        x = i * 397 % (map_w * TILE) + math.sin(t * 1.7) * 40 - cam_x
-        y = i * 211 % (map_h * TILE) + math.cos(t * 1.3) * 30 - cam_y
-        surface.fill((226, 240, 140), (int(x) // 2 * 2, int(y) // 2 * 2, 2, 2))

@@ -389,7 +389,10 @@ movement, impact, light and particles, not from more detail. Order of this "feel
      to do each tick. Drawing several figures in one render() is far cheaper than one by one, so enemies
      go along with the player, in turns (puppet.plan: 1 to 3 per frame, fewer when the game is slow).
      A pack of 7 wolves is as fast as the old pictures were
-  d. Light and atmosphere in the forest
+  d. Light and atmosphere in the forest: DONE, Roy has to play it. atmosphere.py: one small light map per
+     room (tree shadows, moonlit spots) plus moonbeams, mist, wind in the trees, leaves, fireflies, live
+     campfires, glowing eyes and flashes of light on heavy blows and parries. Long shadows are made in
+     puppet.py and turn away from a fire. MOODS sets the feeling per kind of room
 
 After that, the order agreed with Roy; one step at a time, stop after each step:
 1. Combat proof
@@ -528,7 +531,8 @@ How it works:
 - enemy_art.py   — shapes and animations of the bear, wolf, archer, swordsman and Warden
 - character.py   — the stranger: body, animations and every visible armor piece (layers)
 - puppet.py      — draws the stranger and all enemies live: run, leaning, waving cloth, balls and cones to pixels
-- graphics.py    — shows sprites, weapons, ground, trees, moonlight and fireflies in the game
+- graphics.py    — shows sprites, weapons, ground and trees in the game
+- atmosphere.py  — light and mood of the forest: moon, shadows, mist, wind, fire, glowing eyes
 - wardrobe.py    — viewer: try on armor, watch animations, see code changes live
 
 Player and enemies have no pictures on disk: a change in character.py, enemy_art.py or puppet.py shows at

@@ -9,6 +9,7 @@ from armor import ARMOR, ARMOR_COLOR
 from level_manager import generate_floor_graph
 import effects as _fx
 import graphics
+from atmosphere import Atmosphere, draw_fire, wind
 import sound
 
 
@@ -89,35 +90,34 @@ class ForestScene(BaseLevel):
 
     # ── Drawing (forest-specific visuals) ────────────────────────────────────
 
+    air = None                  # light and mood of the room you are in
+
     def _draw_tiles(self, surface, cam_x, cam_y):
+        if self.air is None or self.air_of is not self.trees:
+            self.air_of = self.trees
+            self.air    = Atmosphere(self.floor_graph[self.current_pos], self.map_w, self.map_h, self.trees)
+        self.air.fires = self.campfire_positions + ([self.rest_campfire_pos] if self.rest_campfire_pos else [])
+        for e in [self.player, *self.enemies] + ([self.boss] if self.boss else []):
+            e.body.cast = self.air.cast(e.x, e.y)
         graphics.draw_ground(surface, cam_x, cam_y, self.map_w * TILE, self.map_h * TILE)
 
     def _tall_objects(self, surface, cam_x, cam_y):
+        old = self.floor_graph[self.current_pos].get("abandoned_campsite", False)      # only embers are left
         return [((ty + size) * TILE - 8,
-                 lambda tx=tx, ty=ty, size=size: graphics.draw_tree(surface, tx, ty, size, cam_x, cam_y))
+                 lambda tx=tx, ty=ty, size=size: graphics.draw_tree(surface, tx, ty, size, cam_x, cam_y,
+                                                                    wind(self.tick, tx * TILE + ty * 9)))
                 for tx, ty, size in self.trees
-                if -160 < tx * TILE - cam_x < SCREEN_W + 60 and -160 < ty * TILE - cam_y < SCREEN_H + 160]
+                if -160 < tx * TILE - cam_x < SCREEN_W + 60 and -160 < ty * TILE - cam_y < SCREEN_H + 160] + [
+                (y, lambda x=x, y=y: draw_fire(surface, int(x - cam_x), int(y - cam_y), self.tick, old)) for x, y in self.air.fires]
 
     def _draw_light(self, surface, cam_x, cam_y):
-        fires = list(self.campfire_positions)
-        if self.rest_campfire_pos:
-            fires.append(self.rest_campfire_pos)
-        lights = [(self.player.x, self.player.y, graphics.PLAYER_LIGHT)]
-        lights += [(x, y, graphics.FIRE_LIGHT) for x, y in fires]
-        graphics.draw_night(surface, cam_x, cam_y, self.tick, lights)
-        graphics.draw_fireflies(surface, cam_x, cam_y, self.tick, self.map_w, self.map_h)
+        eyes = [(e.x - cam_x + x, e.y - cam_y + graphics.FEET + y - getattr(e, "jump_height", 0), color)
+                for e in self.enemies + ([self.boss] if self.boss else []) for x, y, color in e.body.spots]
+        self.air.draw_light(surface, cam_x, cam_y, self.tick, self.player, eyes)
+        self.air.draw_air(surface, cam_x, cam_y, self.tick, self.player)
 
-    def _draw_decorations(self, surface, cam_x, cam_y):
-        # Campfires
-        for cx, cy in getattr(self, 'campfire_positions', []):
-            sx   = int(cx - cam_x); sy = int(cy - cam_y)
-            puls = 0.5 + 0.5 * math.sin(self.tick * 0.12)
-            r    = int(10 + puls * 4)
-            gs   = pygame.Surface((r * 2 + 4, r * 2 + 4), pygame.SRCALPHA)
-            pygame.draw.circle(gs, (255, int(120 + puls * 80), 0, int(80 + puls * 60)),
-                               (r + 2, r + 2), r)
-            surface.blit(gs, (sx - r - 2, sy - r - 2))
-            pygame.draw.circle(surface, (255, 200, 80), (sx, sy), 5)
+    def _light_flash(self, x, y, color, radius=40, frames=8):
+        if self.air: self.air.flash(x, y, color, radius, frames)
 
     def _draw_rest_room_objects(self, surface, cam_x, cam_y):
         self._draw_floor_portal(surface, cam_x, cam_y)
@@ -129,7 +129,6 @@ class ForestScene(BaseLevel):
             return
 
         sp        = self.player
-        abandoned = room.get("abandoned_campsite", False)
 
         # ── No campfire placed yet ────────────────────────────────────────────
         if self.rest_campfire_pos is None:
@@ -142,25 +141,6 @@ class ForestScene(BaseLevel):
         cx, cy = self.rest_campfire_pos
         sx = int(cx - cam_x)
         sy = int(cy - cam_y)
-        puls = 0.5 + 0.5 * math.sin(self.tick * 0.12)
-
-        if abandoned:
-            # Warm coals — dimmer, more red/orange, no bright flame
-            r  = int(8 + puls * 3)
-            gs = pygame.Surface((r * 2 + 4, r * 2 + 4), pygame.SRCALPHA)
-            pygame.draw.circle(gs, (180, int(50 + puls * 40), 0, int(60 + puls * 40)),
-                               (r + 2, r + 2), r)
-            surface.blit(gs, (sx - r - 2, sy - r - 2))
-            pygame.draw.circle(surface, (200, 80, 20), (sx, sy), 4)
-        else:
-            # Fresh campfire — bright, tall flame
-            r  = int(14 + puls * 6)
-            gs = pygame.Surface((r * 2 + 4, r * 2 + 4), pygame.SRCALPHA)
-            pygame.draw.circle(gs, (255, int(120 + puls * 80), 0, int(90 + puls * 60)),
-                               (r + 2, r + 2), r)
-            surface.blit(gs, (sx - r - 2, sy - r - 2))
-            pygame.draw.circle(surface, (255, 200, 80), (sx, sy), 6)
-
         # ── Prompt / status ───────────────────────────────────────────────────
         if not self.rest_campfire_used:
             dist = math.hypot(sp.x - cx, sp.y - cy)
