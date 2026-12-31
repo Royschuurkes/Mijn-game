@@ -380,7 +380,9 @@ movement, impact, light and particles, not from more detail. Order of this "feel
   a. Player live: new run (stride() in puppet.py), smooth transitions, waving scarf and cape: DONE,
      Roy likes it. What he holds stays in front of him, only an empty hand swings along.
      The melee kit was redone after that: Roy has to play it: python main.py --lab
-  b. Impact: blood, shine over the sword, bodies that jolt along with a blow
+  b. Impact: DONE, Roy has to play it. effects.py: Blood (drops with height that become stains, spray
+     follows the blow, armor only gives sparks) and Jolt (a hit body bends and swings back, also during
+     the freeze); graphics.py: shine on draw_sword/draw_hammer, pool in Corpse; base_level.py: _bleed, _jolt
   c. Enemies live too. Mind the speed: the player costs about 4 ms per frame on Roy's laptop, so
      groups need something clever (share pictures, or every other frame)
   d. Light and atmosphere in the forest

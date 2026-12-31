@@ -166,7 +166,7 @@ def wolf(phase=None, pose="run", breath=0., sway=0., jaw=0., fall=0.):
     low, stretch, head = {"run": (0, 0, 0), "crouch": (-2.8, -1.5, -3.4), "leap": (3, 4, 0), "hurt": (-1, -1.5, 2)}[pose]
     hop = abs(math.sin(phase * math.tau)) * 1.2 if phase is not None else 0
     z   = 10 + low + hop
-    hz  = z + head + breath * .6
+    hz  = z + head + breath * .6 - fall * 5                             # a dead head hangs, dead legs stretch out
     f   = stretch
     # Deep chest, thin waist, raised rump when it crouches
     q += [cone((-8 - f * .5, 0, z + (2 if pose == "crouch" else 0)), (-1, 0, z + .4), 3.8, 3.6, "fur"),
@@ -192,6 +192,7 @@ def wolf(phase=None, pose="run", breath=0., sway=0., jaw=0., fall=0.):
                 g  = (phase or 0) * math.tau + (0 if (s > 0) == (v == 0) else math.pi)
                 vx = math.sin(g) * 4.6 if phase is not None else (2.4 if pose == "crouch" and v == 0 else 0)
                 vz = 1.2 + (max(0, math.cos(g)) * 2.4 if phase is not None else 0)
+            vx += fall * (9 if v == 0 else -8); vz += fall * (z - 5)
             q += [cone((hx, s * 3.2, z - 1), (hx + vx * .4 + (-1.2 if v == 0 else 1.6), s * 3.4, (z + vz) / 2), 2.6, 1.6, "fur"),
                   cone((hx + vx * .4 + (-1.2 if v == 0 else 1.6), s * 3.4, (z + vz) / 2), (hx + vx, s * 3.4, vz), 1.6, 1.3, "fur"),
                   ball((hx + vx + .9, s * 3.4, vz), (1.9, 1.4, 1.1), "mane")]

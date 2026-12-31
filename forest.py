@@ -497,21 +497,9 @@ class ForestScene(BaseLevel):
                 self.enemies.remove(enemy)
             return
 
-        if is_wolf:
-            kl = (200, 170, 80)
-            self.particles.death_explosion(enemy.x, enemy.y, kl)
-            for _ in range(8):
-                angle = random.uniform(math.pi * 0.3, math.pi * 0.7)
-                speed = random.uniform(4.0, 9.0)
-                self.particles.particles.append(
-                    _fx.Particle(enemy.x, enemy.y,
-                                 math.cos(angle) * speed, math.sin(angle) * speed,
-                                 (220, 200, 120), lifetime=18, radius=5, gravity=0.3))
-        elif is_boss:
+        if is_boss:
             self.particles.death_explosion(enemy.x, enemy.y, (55, 90, 45))
             self.particles.death_explosion(enemy.x, enemy.y, (255, 200, 50))
-        else:
-            self.particles.death_explosion(enemy.x, enemy.y, (220, 80, 80))
 
         self.shake.start(14 if is_boss else 8 if is_wolf else 6,
                          20 if is_boss else 14)

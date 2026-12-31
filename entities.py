@@ -11,6 +11,7 @@ from armor import armor_mod, armor_add
 from character import ANIMS, COILS, SLASH
 import graphics
 import puppet
+from effects import Jolt
 import sound
 
 
@@ -722,7 +723,7 @@ class Player:
         self.hit_flash_timer = 8
         self.flinch_cooldown = FLINCH_CD_PLAYER
         knx, kny = normalize(self.x - from_x, self.y - from_y)
-        self.body.push(knx * 2, kny * 2)
+        self.body.push(knx * 5, kny * 4)
         if self._hyper_armor():
             return True
         self._stop_move()
@@ -977,6 +978,16 @@ class Player:
         wide, high  = (1 + (v - 1) * graphics.SQUASH for v in (self.scale_x, self.scale_y))
         return x * wide, graphics.FEET + y * high, depth
 
+    def _shine(self, side):
+        """Where the gleam on a weapon is, 0 = hilt, 1 = tip, None = nowhere. It races along with a blow,
+        gathers before a big one, and now and then slides over a weapon at rest."""
+        if self.swing_timer:
+            return 1 - self.swing_timer / self.swing_total
+        if self.windup and self._is_finisher():
+            return 1 - self.windup / max(1, self.move.get("windup", 1))
+        t = (self.tick + (70 if side < 0 else 0)) % 190
+        return t / 24 if t < 24 else None
+
     def draw(self, surface, cam_x, cam_y):
         sx, sy = int(self.x - cam_x), int(self.y - cam_y)
         shield = self._shield()
@@ -1016,7 +1027,8 @@ class Player:
             grip   = (sx + hx, sy + hy - lift)
             tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
-            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full or self.ambush and bool(self.windup or self.swing_timer))))
+            gold   = full or self.ambush and bool(self.windup or self.swing_timer)
+            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=gold, shine=self._shine(side))))
         if shield and yaw is not None:
             hx, hy, depth = self._hand(-1)
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
@@ -1167,6 +1179,7 @@ class Enemy:
         self.scale_x         = 1.0; self.scale_y   = 1.0
         self.hit_stop        = 0
         self.hit_flash       = 0
+        self.jolt            = Jolt()       # how far the last blow bent the body
         self.last_reaction   = "none"
         self.stance          = Stance(self.edef["stance"])
         self.broken_timer    = 0            # stance broken: helpless for this long
@@ -1635,7 +1648,7 @@ class Enemy:
         if self.edef["ai"] == "melee":
             sword = "heavy" if self.type == "iron_warden" else "light"
         return graphics.Corpse(self.SPRITES.get(self.type, "swordsman"), self.x, self.y, self.fx, self.fy,
-                               (self.flinch_dx * 0.5, self.flinch_dy * 0.5), sword)
+                               (self.flinch_dx * 0.5, self.flinch_dy * 0.5), sword, jolt=self.jolt)
 
     def _sprite_frame(self):
         """Pick the sprite frame that belongs to the current AI state."""
@@ -1692,14 +1705,15 @@ class Enemy:
             elif self.anim_timer > 0:   yaw, pitch = fh + self._swing_angle(), 0
             else:                       yaw, pitch = fh + 18, -38
             hx, hy, depth = graphics.hand(who, anim, index, self.fx, self.fy, 1, qx, qy)
-            grip   = (sx + hx, sy + hy)
+            k      = graphics.bend_at(graphics.FEET - hy)       # the weapon goes along with a jolt
+            grip   = (sx + hx + self.jolt.x * k, sy + hy + self.jolt.y * k)
             tip    = graphics.blade_tip(grip, yaw, pitch, self.edef["blade"])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
             sword  = lambda: graphics.draw_held(surface, "greatsword" if heavy else "sword", grip, tip,
                                                 "steel" if heavy else "skin")
         graphics.draw_shadow(surface, sx, sy, r + 4)
         if sword and depth < 0: sword()
-        graphics.draw_sprite(surface, graphics.frame(who, anim, index, self.fx, self.fy), sx, sy, qx, qy, glow)
+        graphics.draw_sprite(surface, graphics.frame(who, anim, index, self.fx, self.fy), sx, sy, qx, qy, glow, jolt=self.jolt)
         if sword and depth >= 0: sword()
 
         if self.sleeping:
@@ -1771,6 +1785,7 @@ class Boss:
         self.fx = 0.0; self.fy = 1.0
         self.scale_x = 1.0; self.scale_y = 1.0
         self.hit_stop      = 0
+        self.jolt          = Jolt()
         self.last_reaction = "none"
         self.stance        = Stance(self.bdef["stance"], delay=240, regen=0.35)
         self.glint         = 0      # flash that says: this can be parried
@@ -2143,7 +2158,7 @@ class Boss:
 
     # ── Drawing ───────────────────────────────────────────────────────────────
     def corpse(self):
-        return graphics.Corpse("bear", self.x, self.y, math.cos(self.look), math.sin(self.look), stays=True)
+        return graphics.Corpse("bear", self.x, self.y, math.cos(self.look), math.sin(self.look), stays=True, jolt=self.jolt)
 
     def _turn(self):
         """Turn the sprite. A heavy animal does not spin around while it strikes, lands or lies stunned."""
@@ -2224,7 +2239,7 @@ class Boss:
             glow = (int(90 * p), int(24 * p), 0)
 
         graphics.draw_shadow(surface, sx, sy, int((r + 14) * max(0.45, 1.0 - self.jump_height / 200)))
-        graphics.draw_sprite(surface, self._sprite_frame(), sx, body_sy, self.scale_x, self.scale_y, glow, squash=0.15)
+        graphics.draw_sprite(surface, self._sprite_frame(), sx, body_sy, self.scale_x, self.scale_y, glow, squash=0.15, jolt=self.jolt)
 
         if self.state == "melee_attack":
             prog = 1.0 - self.state_timer / self._atk["melee"]["frames"]

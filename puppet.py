@@ -231,8 +231,10 @@ class Stranger:
             self.outfit, self.image = new, None
 
     def push(self, x, y):
-        """A blow, taken or given: the body swings along."""
-        self.sway_speed += (x, y)
+        """A blow, taken or given: the body jolts at once and swings back. Also visible while time stands still."""
+        self.lean        = np.clip(self.lean + np.array((x, y)) * .6, -6, 6)
+        self.sway_speed += np.array((x, y)) * .3
+        self.image       = None
 
     def _target(self, anim, spot, gait):
         """Pose at a moment between two frames of an animation."""

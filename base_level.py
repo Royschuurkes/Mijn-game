@@ -3,7 +3,7 @@
 import math, random, pygame
 from constants import *
 from entities import Player, Enemy, Boss, Arrow, STABS, normalize, angle_diff
-from effects import Particle, ScreenShake, FreezeFrames, ParticleSystem, DamageNumberSystem, HitFlash
+from effects import Particle, ScreenShake, FreezeFrames, ParticleSystem, DamageNumberSystem, HitFlash, Blood
 from level_manager import LevelManager, generate_floor_graph, OPPOSITE
 from items import ITEMS, RARITY_COLOR, RARITY_NAME, pick_items
 from armor import ARMOR, ARMOR_COLOR, armor_mod, chest_pool, owns_armor
@@ -126,6 +126,7 @@ class BaseLevel(EquipMenu):
         self.flash              = HitFlash()
         self.bursts             = []
         self.scars              = []        # cracks in the ground
+        self.blood              = Blood()
         self.dodge_trail_timer  = 0
         self.transition_timer   = 0
         self._pending_room      = None
@@ -693,6 +694,9 @@ class BaseLevel(EquipMenu):
         self._update_arrows(block)
         self._update_boss(block)
         self._push_apart()
+        self.blood.update()
+        for e in self.enemies + ([self.boss] if self.boss else []):
+            e.jolt.update()
         self.corpses = [c for c in self.corpses if c.update(self.is_blocked)]
         self._check_room_clear()
         self._check_door_transition()
@@ -767,15 +771,18 @@ class BaseLevel(EquipMenu):
 
         angle    = math.degrees(math.atan2(ny, nx))
         reaction = target.last_reaction
-        clank    = reaction == "none" and getattr(target, "edef", {}).get("armored")
-        self.particles.sword_sparks(target.x, target.y, angle)
+        armored  = getattr(target, "edef", {}).get("armored")
+        clank    = armored and reaction == "none" and not dead
+        if armored:
+            self.particles.sword_sparks(target.x, target.y, angle)
+        self._jolt(target, nx, ny, impact, clank, dead)
         if clank:                           # it bounces off the armor
             self.particles.sword_sparks(target.x, target.y, angle + 180)
             sound.play("armor_clank")
         else:
-            self.particles.blood_splatter(target.x, target.y, angle)
             blunt = sp._weapon()["class"] == "two-handed"
             stab  = sp.move["anim"] in STABS
+            self._bleed(target, angle, impact, 14 if stab else 55 if blunt else 26, dead)
             if not blunt:
                 sound.play("hit_stab" if stab else "hit_blade")
             if blunt or ambush or impact >= 3:
@@ -808,6 +815,26 @@ class BaseLevel(EquipMenu):
             if is_boss:
                 self.boss = None
 
+    def _bleed(self, target, angle, impact, spread, dead):
+        """Blood flies the way the blow goes: a stab is a thin jet, a hammer makes a mess."""
+        sp, force = self.player, impact + (0.6 if target.broken else 0)
+        if sp.swing_timer > 0 and sp._side():           # a sweep takes it along to the side
+            angle += sp._side() * 35
+        height = 34 if target is self.boss else 20
+        for turn in (-40, 40) if sp.move["anim"] == "cross" else (0,):
+            self.blood.spray(target.x, target.y, angle + turn, force, spread, height)
+        if dead:                                        # and all around him
+            self.blood.spray(target.x, target.y, angle, force + 1.5, 120, height)
+
+    def _jolt(self, target, nx, ny, impact, clank, dead):
+        """Both bodies feel a blow: the one that is hit bends with it, and yours is stopped by it."""
+        far = 3 if clank else (6, 11, 16, 20)[min(3, int(impact) - 1)] + (4 if dead else 0)
+        far *= 0.6 if target is self.boss else 1.0
+        target.jolt.kick(nx * far, ny * far)
+        if self.player.swing_timer > 0:
+            back = (0.8 + 0.7 * impact) * (1.8 if clank else 1)
+            self.player.body.push(-nx * back, -ny * back)
+
     def _ground_breaks(self, x, y, size, force):
         """A heavy weapon hits the earth: cracks, flying clods and a shock."""
         self.scars.append(graphics.Crack(x, y, size + 14))
@@ -834,6 +861,8 @@ class BaseLevel(EquipMenu):
                 if v and v.hp > 0:
                     v.hp -= self.SLAM_DAMAGE
                     v.hit_flash, v.rattle = 6, 6
+                    v.jolt.kick(nx * 12, ny * 12)
+                    self.blood.spray(v.x, v.y, math.degrees(math.atan2(ny, nx)), 1.5, 70)
                     self.damage_numbers.add(v.x, v.y - 20, self.SLAM_DAMAGE)
             if other:
                 other._cancel_attack()
@@ -1042,6 +1071,7 @@ class BaseLevel(EquipMenu):
                 if angle_to_arrow < 70 and self._guard(arrow.damage, arrow.x, arrow.y, can_parry=False):
                     pass
                 elif sp.take_damage(arrow.damage, arrow.x, arrow.y):
+                    self.blood.spray(sp.x, sp.y, math.degrees(math.atan2(arrow.dy, arrow.dx)), 1, 16)
                     self._player_got_hit(arrow.damage)
                 to_remove.append(arrow)
         for arrow in to_remove:
@@ -1065,6 +1095,7 @@ class BaseLevel(EquipMenu):
         if self.save.get("accessory") == "edrics_chain":
             damage = damage * 0.85
         if sp.take_damage(damage, from_x, from_y, knockback):
+            self.blood.spray(sp.x, sp.y, math.degrees(math.atan2(sp.y - from_y, sp.x - from_x)), 1.6, 34)
             self._player_got_hit(damage)
 
     def _guard(self, damage, from_x, from_y, can_parry):
@@ -1246,6 +1277,7 @@ class BaseLevel(EquipMenu):
         self.particles.draw(surface, cam_x, cam_y)
 
         self.scars = [c for c in self.scars if c.draw(surface, cam_x, cam_y)]
+        self.blood.draw_ground(surface, cam_x, cam_y, graphics.FEET)
         for corpse in self.corpses:
             corpse.draw(surface, cam_x, cam_y)
         if self.boss:
@@ -1262,6 +1294,7 @@ class BaseLevel(EquipMenu):
         queue.append((sp.y + graphics.FEET, lambda: sp.draw(surface, cam_x, cam_y)))
         for _, draw in sorted(queue, key=lambda q: q[0]):
             draw()
+        self.blood.draw_air(surface, cam_x, cam_y, graphics.FEET)
         for arrow in self.arrows:
             arrow.draw(surface, cam_x, cam_y)
         self.bursts = [b for b in self.bursts if b.draw(surface, cam_x, cam_y)]

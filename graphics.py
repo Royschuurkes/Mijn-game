@@ -59,7 +59,12 @@ def preload(who):
         _sheet(f"{who}_{anim}")
 
 
-def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squash=SQUASH):
+def bend_at(height):
+    """How much of a jolt you see at this height above the ground: the feet stay, the head goes along."""
+    return min(1.2, max(0.0, height) / 58) ** 1.4
+
+
+def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squash=SQUASH, jolt=None):
     if glow:
         img = img.copy()
         img.fill(glow, special_flags=pygame.BLEND_RGB_ADD)
@@ -69,7 +74,13 @@ def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squas
     if abs(qx - 1) > 0.03 or abs(qy - 1) > 0.03:
         w, h, ground = int(w * qx), int(h * qy), ground * qy
         img = pygame.transform.scale(img, (w, h))
-    surface.blit(img, (sx - w // 2, int(sy + FEET - ground)))
+    left, top = sx - w // 2, int(sy + FEET - ground)
+    if not jolt or abs(jolt.x) + abs(jolt.y) < 1.5:
+        surface.blit(img, (left, top))
+        return
+    for y in range(0, h, 4):                                # slice by slice, further along near the top
+        k = bend_at(ground - y)
+        surface.blit(img, (left + round(jolt.x * k / 2) * 2, top + y + round(jolt.y * k / 2) * 2), (0, y, w, 6))
 
 
 def draw_ghost(surface, img, sx, sy, alpha, dark=False):
@@ -111,7 +122,10 @@ def draw_shadow(surface, sx, sy, r):
     surface.blit(s, (sx - r, sy + FEET - r // 2))
 
 
-def draw_sword(surface, start, end, golden=False, heavy=False, lift=0):
+MOON = (0.6, -0.8)              # a blade that points this way catches the light
+
+
+def draw_sword(surface, start, end, golden=False, heavy=False, lift=0, shine=None):
     """Pixel sword from hand to tip. heavy = broad blade."""
     wide = 1.4 if heavy else 0
     dx, dy = end[0] - start[0], end[1] - start[1]
@@ -131,8 +145,15 @@ def draw_sword(surface, start, end, golden=False, heavy=False, lift=0):
     blade(2.4 + wide, OUTLINE)
     pygame.draw.line(s, OUTLINE, at(3, 4 + wide), at(3, -4 - wide), 3)
     pygame.draw.line(s, OUTLINE, at(-3), at(2), 4)
-    blade(1.2 + wide, (236, 178, 60) if golden else (150, 164, 186))
+    glimmer = abs(dx * MOON[0] + dy * MOON[1]) ** 8         # flashes while it turns through the moonlight
+    blade(1.2 + wide, (236, 178, 60) if golden else tuple(int(lerp(a, b, glimmer)) for a, b in zip((134, 148, 174), (206, 220, 238))))
     pygame.draw.line(s, (255, 244, 170) if golden else (228, 238, 248), at(4), at(length - 1))
+    if shine is not None:                                   # a gleam that runs from hilt to tip
+        spot = 4 + (length - 5) * shine
+        for size, color in ((3.4, (206, 226, 250)), (1.6, (255, 255, 255))):
+            a, b = max(4, spot - size), min(length - 1, spot + size)
+            if b > a:
+                pygame.draw.polygon(s, color, [at(a, 1.2 + wide), at(b, 1.2 + wide), at(b, -1.2 - wide), at(a, -1.2 - wide)])
     pygame.draw.line(s, (98, 66, 46), at(-2), at(2), 2)
     pygame.draw.line(s, (206, 160, 78), at(3, 3 + wide), at(3, -3 - wide))
     surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
@@ -151,7 +172,7 @@ def draw_shield(surface, x, y, color, rim):
     surface.blit(pygame.transform.scale(s, (36, 36)), (x - 18, y - 26))
 
 
-def draw_hammer(surface, start, end, golden=False):
+def draw_hammer(surface, start, end, golden=False, shine=None):
     dx, dy = end[0] - start[0], end[1] - start[1]
     length = math.hypot(dx, dy) or 1
     dx /= length; dy /= length
@@ -167,16 +188,19 @@ def draw_hammer(surface, start, end, golden=False):
     block(length - 8, length - 1, 8, (255, 236, 150) if golden else (142, 152, 172))
     pygame.draw.line(s, (255, 250, 214) if golden else (196, 206, 220), at(length - 1, 7), at(length - 1, -7))
     pygame.draw.line(s, (206, 160, 78), at(length - 5, 8), at(length - 5, -8))
+    if shine is not None:                                   # over the head, from one side to the other
+        side = 7 - 14 * shine
+        pygame.draw.line(s, (240, 248, 255), at(length - 9, side), at(length, side), 2)
     surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
                  (start[0] - r * SCALE, start[1] - r * SCALE))
 
 
-def draw_held(surface, key, grip, tip, fist, golden=False):
-    """A weapon with the hand that holds it closed around the grip."""
+def draw_held(surface, key, grip, tip, fist, golden=False, shine=None):
+    """A weapon with the hand that holds it closed around the grip. shine: 0..1, where the gleam is."""
     if key == "hammer":
-        draw_hammer(surface, grip, tip, golden)
+        draw_hammer(surface, grip, tip, golden, shine)
     else:
-        draw_sword(surface, grip, tip, golden, heavy=key == "greatsword")
+        draw_sword(surface, grip, tip, golden, heavy=key == "greatsword", shine=shine)
     x, y   = int(grip[0]) // 2 * 2, int(grip[1]) // 2 * 2
     colors = art_render.MAT[fist]
     surface.fill(OUTLINE, (x - 4, y - 4, 10, 8)); surface.fill(OUTLINE, (x - 2, y - 6, 6, 12))
@@ -437,11 +461,12 @@ class Corpse:
     """A defeated enemy: falls over, stays for a while and fades away. Only for show."""
     STAY, FADE = 420, 60                                    # frames
 
-    def __init__(self, who, x, y, fx, fy, push=(0, 0), sword=None, stays=False):
+    def __init__(self, who, x, y, fx, fy, push=(0, 0), sword=None, stays=False, jolt=None):
         self.who, self.x, self.y, self.fx, self.fy = who, x, y, fx, fy
         self.push  = push
         self.sword = sword                                  # None, "light" or "heavy"
         self.stays = stays
+        self.jolt  = jolt
         self.tick  = 0
 
     def update(self, is_blocked):
@@ -450,6 +475,7 @@ class Corpse:
         if not is_blocked(int(nx // TILE), int(ny // TILE)):
             self.x, self.y = nx, ny
         self.push = (self.push[0] * 0.85, self.push[1] * 0.85)
+        if self.jolt: self.jolt.update()
         return self.stays or self.tick < self.STAY + self.FADE
 
     def draw(self, surface, cam_x, cam_y):
@@ -457,6 +483,7 @@ class Corpse:
         speed  = 9 if self.who == "bear" else 4
         img    = frame(self.who, "death", min(frame_count(self.who, "death") - 1, self.tick // speed), self.fx, self.fy)
         fade   = 1.0 if self.stays else min(1.0, (self.STAY + self.FADE - self.tick) / self.FADE)
+        self._draw_pool(surface, sx, sy, fade)
         if self.tick < 5:
             img = img.copy(); img.fill(WHITE_FLASH, special_flags=pygame.BLEND_RGB_ADD)
         if fade < 1:
@@ -466,7 +493,22 @@ class Corpse:
             x, y = sx + math.cos(a) * 14, sy + math.sin(a) * 10 + FEET
             reach = 52 if self.sword == "heavy" else 42
             draw_sword(surface, (x, y), (x + math.cos(a + 0.7) * reach, y + math.sin(a + 0.7) * reach * 0.7), heavy=self.sword == "heavy", lift=0)
-        draw_sprite(surface, img, sx, sy)
+        draw_sprite(surface, img, sx, sy, jolt=self.jolt)
+
+    def _draw_pool(self, surface, sx, sy, fade):
+        """Blood that slowly spreads under the body, once it is down."""
+        grown = min(1.0, max(0, self.tick - 24) / 150) ** 0.5
+        w     = int((34 if self.who == "bear" else 18) * grown)
+        if w < 3:
+            return
+        back = {"bear": 0, "wolf": 0}.get(self.who, 26)     # people fall over backwards
+        pool = pygame.Surface((w * 3, w * 2), pygame.SRCALPHA)
+        for color, size in (((98, 12, 22), 1.0), ((126, 18, 28), 0.6)):
+            for x, y, r in ((0, 0, 1.0), (0.8, 0.25, 0.55), (-0.7, -0.2, 0.6), (-0.35, 0.4, 0.55), (0.45, -0.3, 0.6)):
+                rx, ry = r * size * w * 0.8, r * size * w * 0.5
+                pygame.draw.ellipse(pool, color, (w * (1.5 + x * size * 0.8) - rx, w * (1 + y * size) - ry, rx * 2, ry * 2))
+        pool.set_alpha(int(225 * fade))
+        surface.blit(pygame.transform.scale(pool, (w * 6, w * 4)), (int(sx - self.fx * back) - w * 3, int(sy + FEET - self.fy * back * 0.7) - w * 2 + 8))
 
 
 def slash_spot(angle, side):
