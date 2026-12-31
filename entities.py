@@ -125,6 +125,7 @@ class Player:
         self.arc_from     = 0.0             # angle where the current sweep started
         self.targets      = []              # everything you can hit, set by the level
         self.blades       = {1: [18.0, -38.0], -1: [-18.0, -38.0]}      # angle and pitch each weapon is shown at
+        self.edge         = 1               # which side of the weapon cuts, for an axe
         self.vx = self.vy = 0.0             # walking speed, follows the keys smoothly
         self.hit_ids      = set()
         self.turns        = 1               # whirlwind: how many, and which one we are in
@@ -912,6 +913,8 @@ class Player:
         parts  = []                                  # (depth, draw): behind or in front of the body
         size   = (self.scale_x, self.scale_y)
         tip    = None
+        if self.move and self.anim_state in ("windup", "swing"):        # the edge leads the blow
+            self.edge = self._side() or (1 if fx >= 0 else -1)
         fist   = "steel" if (self.save.get("armor") or {}).get("body") == "plate_armor" else "skin"
         angles = self._blade_angles(yaw, pitch, exact) if yaw is not None else {}
         for side, weapon, key in ((-1, off, self.save.get("off_hand")), (1, self._weapon(), self.save.get("main_hand", "sword"))):
@@ -927,7 +930,7 @@ class Player:
             grip   = (sx + hx, sy + hy - lift)
             tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
-            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full)))
+            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full, edge=self.edge)))
         if shield and yaw is not None:
             hx, hy, depth = graphics.hand("player", anim, index, fx, fy, -1, *size)
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
@@ -1599,7 +1602,7 @@ class Enemy:
             grip   = (sx + hx, sy + hy)
             tip    = graphics.blade_tip(grip, yaw, pitch, self.edef["blade"])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
-            sword  = lambda: graphics.draw_held(surface, "axe" if heavy else "sword", grip, tip,
+            sword  = lambda: graphics.draw_held(surface, "greatsword" if heavy else "sword", grip, tip,
                                                 "steel" if heavy else "skin")
         graphics.draw_shadow(surface, sx, sy, r + 4)
         if sword and depth < 0: sword()
