@@ -6,7 +6,7 @@ import pygame
 import graphics
 import sound
 from armor import ARMOR, SLOTS, toggle_armor, worn
-from constants import SCREEN_H, SCREEN_W
+from constants import NEW_ART, SCREEN_H, SCREEN_W
 from items import ITEMS
 from weapons import SHIELDS, WEAPONS, equip_weapon, toggle_off_hand
 
@@ -158,7 +158,10 @@ class EquipMenu:
         angle = math.pi / 2 + math.sin(t * 0.0007) * 1.3
         pygame.draw.ellipse(s, (16, 13, 10), (LEFT_W // 2 - 52, 176, 104, 40))
         img = graphics.frame("player", "idle", t // 230, math.cos(angle), math.sin(angle))
-        s.blit(pygame.transform.scale(img, (288, 288)), (LEFT_W // 2 - 144, 10))
+        if NEW_ART:
+            graphics.draw_sprite(s, img, LEFT_W // 2, 178)
+        else:
+            s.blit(pygame.transform.scale(img, (288, 288)), (LEFT_W // 2 - 144, 10))
         graphics.preload_step()                         # spread loading a new outfit over frames
 
         def name(source, key): return source.get(key, {}).get("name", key) if key else None

@@ -370,6 +370,16 @@ short sword and dual wielding. In the menu F puts a light weapon in the left han
 Roy still has to play and hear it: python main.py --lab  (P plays every sound; Claude cannot listen,
 so Roy's ears decide). Sounds that still disappoint: tune sound.py, or CC0 recordings (ask first).
 
+Trial running: NEW ART STYLE, only the player, only in the lab:  python main.py --lab --new
+- 1200x800 with 3 pixels per unit, camera 36 degrees, looks straight ahead, more and sharper detail
+- soft_render.py makes the pictures (python soft_render.py [animation ...]; all of it takes about 45 minutes; not in git),
+  soft_player.py shows them, cloth.py moves the cape and the scarf live. T in the lab switches
+  between the stranger and a knight with cape. Weapon in the new style: only swords and daggers so far
+- constants.py: NEW_ART, ZOOM (new pixels per world pixel), VIEW_W/H (the world in view). The old world is
+  drawn small and enlarged, the player goes over it in full detail (base_level._draw_world_new)
+- Roy decides after playing. Yes: other armor and weapons, enemies, forest. No: remove these files and
+  the NEW_ART branches; the live cloth can stay for the old style
+
 Order agreed with Roy; one step at a time, stop after each step:
 1. Combat proof  <- HERE, round 2 waits for Roy's feedback
    Round 2: light weapons and dual wield: done

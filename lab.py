@@ -1,7 +1,7 @@
 # lab.py - Combat lab: one clearing to practise and tune fights.  Start: python main.py --lab
 # Change a number in weapons.py, enemy_defs.py, boss_defs.py or stance.py, restart, feel the difference.
 import math, random, pygame
-import sound
+import graphics, sound
 from constants import *
 from entities import Enemy, Boss
 from forest import ForestScene
@@ -28,6 +28,9 @@ HELP = [
     "Shift sprint  + left: lunge",
     "Space         dodge",
 ]
+if NEW_ART:
+    HELP += ["T  stranger / knight with cape"]
+KNIGHT = {"head": "iron_helm", "body": "plate_armor", "cloak": "travel_cloak"}
 
 
 SOUND_PAUSE = 62        # frames between two sounds when you play them all
@@ -96,6 +99,11 @@ class CombatLab(ForestScene):
             elif e.key == pygame.K_9:    self.slow = not self.slow
             elif e.key == pygame.K_0:    self.endless = not self.endless
             elif e.key == pygame.K_p:    self._sound_tour()
+            elif e.key == pygame.K_t and NEW_ART:
+                self.save["armor"] = {} if self.save.get("armor") == KNIGHT else dict(KNIGHT)
+                graphics.set_outfit(self.save["armor"])
+                while graphics.preload_step():          # a short wait now, no hitches in the fight
+                    pass
             elif e.key == pygame.K_h:    self.show_help = not self.show_help
             else:
                 rest.append(e)
@@ -141,6 +149,8 @@ class CombatLab(ForestScene):
         second = self.player._off_weapon()
         shield = f" + {second['name']}" if second else " + shield" if self.player._shield() else ""
         lines  = [weapon + shield, f"Falls: {self.falls}", self.info]
+        if NEW_ART:
+            lines.append(f"{self.clock.get_fps():.0f} fps")
         lines += [name for name, on in (("SLOW MOTION", self.slow), ("ENDLESS HEALTH", self.endless)) if on]
         for i, text in enumerate(lines):
             self.screen.blit(self.font_s.render(text, True, (232, 214, 170)), (10, 78 + i * 17))

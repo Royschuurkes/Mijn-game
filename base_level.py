@@ -108,8 +108,8 @@ class BaseLevel(EquipMenu):
 
         if first:
             self.player = Player(sp_x, sp_y, self.save)
-            self.cam_x  = float(sp_x - SCREEN_W / 2)
-            self.cam_y  = float(sp_y - SCREEN_H / 2)
+            self.cam_x  = float(sp_x - VIEW_W / 2)
+            self.cam_y  = float(sp_y - VIEW_H / 2)
         else:
             self.player.x = float(sp_x)
             self.player.y = float(sp_y)
@@ -673,7 +673,7 @@ class BaseLevel(EquipMenu):
             return
 
         keys  = pygame.key.get_pressed()
-        mouse = pygame.mouse.get_pos()
+        mouse = tuple(v / ZOOM for v in pygame.mouse.get_pos())
 
         sp.targets = self.enemies + ([self.boss] if self.boss else [])
         if not self.item_choice_active:
@@ -1190,10 +1190,10 @@ class BaseLevel(EquipMenu):
 
     def _update_camera(self):
         sp       = self.player
-        target_x = sp.x - SCREEN_W / 2
-        target_y = sp.y - SCREEN_H / 2
-        max_cx   = self.map_w * TILE - SCREEN_W
-        max_cy   = self.map_h * TILE - SCREEN_H
+        target_x = sp.x - VIEW_W / 2
+        target_y = sp.y - VIEW_H / 2
+        max_cx   = self.map_w * TILE - VIEW_W
+        max_cy   = self.map_h * TILE - VIEW_H
         target_x = max(0, min(target_x, max_cx))
         target_y = max(0, min(target_y, max_cy))
         self.cam_x += (target_x - self.cam_x) * 0.12
@@ -1210,15 +1210,12 @@ class BaseLevel(EquipMenu):
         cam_y  = int(self.cam_y) + oy
 
         if zoom != 1.0:
-            render_surf = pygame.Surface((SCREEN_W, SCREEN_H))
-            self._draw_world(render_surf, cam_x, cam_y)
-            scaled_w = int(SCREEN_W * zoom)
-            scaled_h = int(SCREEN_H * zoom)
-            scaled   = pygame.transform.scale(render_surf, (scaled_w, scaled_h))
-            bx = (SCREEN_W - scaled_w) // 2
-            by = (SCREEN_H - scaled_h) // 2
-            self.screen.fill((0, 0, 0))
-            self.screen.blit(scaled, (bx, by))
+            if not hasattr(self, "zoom_surf"):
+                self.zoom_surf = pygame.Surface((SCREEN_W, SCREEN_H)).convert()
+            self._draw_world(self.zoom_surf, cam_x, cam_y)
+            middle = pygame.Rect(0, 0, int(SCREEN_W / zoom), int(SCREEN_H / zoom))    # enlarge only what stays in view
+            middle.center = (SCREEN_W // 2, SCREEN_H // 2)
+            pygame.transform.scale(self.zoom_surf.subsurface(middle), (SCREEN_W, SCREEN_H), self.screen)
         else:
             self._draw_world(self.screen, cam_x, cam_y)
 
@@ -1235,9 +1232,8 @@ class BaseLevel(EquipMenu):
             self._draw_death_screen()
         self._draw_dialogue()
 
-    def _draw_world(self, surface, cam_x, cam_y):
-        sp    = self.player
-
+    def _draw_floor(self, surface, cam_x, cam_y):
+        """Everything that lies flat on the ground."""
         surface.fill(C_BG)
         self._draw_tiles(surface, cam_x, cam_y)
         self._draw_rest_room_objects(surface, cam_x, cam_y)
@@ -1251,14 +1247,24 @@ class BaseLevel(EquipMenu):
         if self.boss:
             self.boss.draw_ground_effects(surface, cam_x, cam_y)
 
+    def _trees_before(self, surface, cam_x, cam_y, x, y):
+        return []
+
+    def _draw_enemy(self, e, surface, cam_x, cam_y):
+        if getattr(e, "rattle", 0) > 0:                 # trembles under the blow, also while time stands still
+            e.rattle -= 1
+            cam_x += (3 if e.rattle % 2 else -3)
+        e.draw(surface, cam_x, cam_y)
+
+    def _draw_world(self, surface, cam_x, cam_y):
+        if NEW_ART:
+            return self._draw_world_new(surface, cam_x, cam_y)
+        sp = self.player
+        self._draw_floor(surface, cam_x, cam_y)
         # Sorted by depth: whoever stands lower on screen is in front
         queue = self._tall_objects(surface, cam_x, cam_y)
         for e in self.enemies + ([self.boss] if self.boss else []):
-            shift = 0
-            if getattr(e, "rattle", 0) > 0:             # trembles under the blow, also while time stands still
-                e.rattle -= 1
-                shift = (3 if e.rattle % 2 else -3)
-            queue.append((e.y + graphics.FEET, lambda e=e, shift=shift: e.draw(surface, cam_x + shift, cam_y)))
+            queue.append((e.y + graphics.FEET, lambda e=e: self._draw_enemy(e, surface, cam_x, cam_y)))
         queue.append((sp.y + graphics.FEET, lambda: sp.draw(surface, cam_x, cam_y)))
         for _, draw in sorted(queue, key=lambda q: q[0]):
             draw()
@@ -1271,6 +1277,59 @@ class BaseLevel(EquipMenu):
         if sp.alive:
             sp.draw_status(surface, cam_x, cam_y)
         self.damage_numbers.draw(surface, cam_x, cam_y)
+        self.flash.draw(surface)
+
+    NEAR = (460, 400)       # new art: the part of the world around the player where things can overlap him
+
+    def _draw_world_new(self, surface, cam_x, cam_y):
+        """Trial: the old art is drawn small and enlarged, the player is drawn over it in full detail.
+        What stands or flies in front of him comes last, on a small see-through layer."""
+        sp = self.player
+        if not hasattr(self, "layers"):
+            self.layers = (pygame.Surface((VIEW_W, VIEW_H)).convert(), pygame.Surface(self.NEAR, pygame.SRCALPHA).convert_alpha())
+        world, near = self.layers
+        nx, ny = int(sp.x) - self.NEAR[0] // 2, int(sp.y) - self.NEAR[1] // 2       # camera of the small layer
+        def close(o): return abs(o.x - sp.x) < 120 and abs(o.y - sp.y) < 110
+
+        self._draw_floor(world, cam_x, cam_y)
+        line  = sp.y + graphics.FEET
+        queue = self._tall_objects(world, cam_x, cam_y)
+        front = []
+        busy  = any(close(o) for o in self.enemies + self.arrows + self.bursts + ([self.boss] if self.boss else []))
+        if busy:
+            near.fill((0, 0, 0, 0))
+        for e in self.enemies + ([self.boss] if self.boss else []):
+            y = e.y + graphics.FEET
+            if y > line and close(e): front.append((y, lambda e=e: self._draw_enemy(e, near, nx, ny)))
+            else:                     queue.append((y, lambda e=e: self._draw_enemy(e, world, cam_x, cam_y)))
+        for q in (queue, front):
+            for _, draw in sorted(q, key=lambda item: item[0]):
+                draw()
+        def place(o): return (near, nx, ny) if close(o) else (world, cam_x, cam_y)
+        for arrow in self.arrows:
+            arrow.draw(*place(arrow))
+        self.bursts = [b for b in self.bursts if b.draw(*place(b))]
+        self._draw_decorations(world, cam_x, cam_y)
+
+        size = (int(VIEW_W * ZOOM), int(VIEW_H * ZOOM))
+        surface.fill((0, 0, 0), (0, size[1], size[0], SCREEN_H - size[1]))
+        pygame.transform.scale(world, size, surface.subsurface((0, 0), size))
+        sp.draw(surface, cam_x, cam_y)
+        used = near.get_bounding_rect() if busy else None
+        if used:
+            part = pygame.transform.scale(near.subsurface(used), (int(used.w * ZOOM), int(used.h * ZOOM)))
+            front.append((max((q[0] for q in front), default=line), lambda: surface.blit(
+                part, (int((nx + used.x - cam_x) * ZOOM), int((ny + used.y - cam_y) * ZOOM)))))
+        front = front[-1:] if used else []
+        for _, draw in sorted(front + self._trees_before(surface, cam_x, cam_y, sp.x, line), key=lambda item: item[0]):
+            draw()
+        self._draw_light(surface, cam_x, cam_y)
+        if sp.alive:
+            bars = pygame.Surface((160, 60), pygame.SRCALPHA)
+            sp.draw_status(bars, int(sp.x) - 80, int(sp.y))
+            surface.blit(pygame.transform.scale(bars, (240, 90)), (int((int(sp.x) - 80 - cam_x) * ZOOM), int((int(sp.y) - cam_y) * ZOOM)))
+        for n in self.damage_numbers.numbers:           # this camera puts them on the right spot in new pixels
+            n.draw(surface, n.x - (n.x - cam_x) * ZOOM, n.y - (n.y - cam_y) * ZOOM)
         self.flash.draw(surface)
 
     def _draw_hud(self):

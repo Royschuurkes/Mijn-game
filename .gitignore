@@ -4,5 +4,7 @@ __pycache__/
 Player_Knight.zip
 Player_Knight_extracted/
 sprites/player.png
+# Trial of the new art style, 21 MB: make them with  python soft_render.py
+sprites/soft_*
 # Testspel (main.py --test)
 savegame_test.json

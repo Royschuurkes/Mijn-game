@@ -212,6 +212,7 @@ class DamageNumberSystem:
 # ── Hit Flash ─────────────────────────────────────────────────────────────────
 class HitFlash:
     def __init__(self):
+        self.white    = None
         self.timer    = 0
         self.strength = 0
 
@@ -222,7 +223,9 @@ class HitFlash:
     def draw(self, surface):
         if self.timer > 0:
             alpha   = int(self.strength * (self.timer / 6))
-            overlay = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-            overlay.fill((255, 255, 255, alpha))
-            surface.blit(overlay, (0, 0))
+            if self.white is None:
+                self.white = pygame.Surface(surface.get_size()).convert()
+                self.white.fill((255, 255, 255))
+            self.white.set_alpha(alpha)
+            surface.blit(self.white, (0, 0))
             self.timer -= 1

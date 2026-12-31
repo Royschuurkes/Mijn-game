@@ -895,7 +895,8 @@ class Player:
         return {hand: (yaw, pitch, exact), -hand: (-hand * ready[0], *ready[1:])}
 
     def draw(self, surface, cam_x, cam_y):
-        sx, sy = int(self.x - cam_x), int(self.y - cam_y)
+        """surface has ZOOM pixels for every pixel of the world."""
+        sx, sy = int((int(self.x) - cam_x) * ZOOM), int((int(self.y) - cam_y) * ZOOM)
         shield = self._shield()
         off    = self._off_weapon()
         anim, index, fx, fy, yaw, pitch, exact = self._pose()
@@ -906,8 +907,9 @@ class Player:
         elif self.stunned and (self.stun_timer // 4) % 2 == 0:
             glow = (110, 80, 0)
 
-        lift = self._lift()
-        graphics.draw_shadow(surface, sx, sy, 17 if lift < 20 else 13)
+        height = self._lift()                        # in the world, lift = the same on screen
+        lift   = int(height * ZOOM)
+        graphics.draw_shadow(surface, sx, sy, int((17 if height < 20 else 13) * ZOOM), int(graphics.FEET * ZOOM))
 
         full   = bool(self.charging and self.charging >= self.move["charge"])
         parts  = []                                  # (depth, draw): behind or in front of the body
@@ -928,40 +930,48 @@ class Player:
             yaw, pitch = math.degrees(math.atan2(fy, fx)) + blade[0], blade[1]
             hx, hy, depth = graphics.hand("player", anim, index, fx, fy, side, *size)
             grip   = (sx + hx, sy + hy - lift)
-            tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"])
+            tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"] * ZOOM)
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
-            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full, edge=self.edge)))
+            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full, edge=self.edge, new=NEW_ART)))
         if shield and yaw is not None:
             hx, hy, depth = graphics.hand("player", anim, index, fx, fy, -1, *size)
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
-                surface, int(sx + hx), int(sy + hy + 8), shield["color"], shield["color_rim"])))
+                surface, int(sx + hx), int(sy + hy - lift + 8 * ZOOM), shield["color"], shield["color_rim"], ZOOM)))
 
         image = graphics.frame("player", anim, index, fx, fy)
         if self.lunging:
-            self.ghosts.append([self.x, self.y - lift, image, 130])
+            self.ghosts.append([self.x, self.y - height, image, 130])
         for ghost in self.ghosts:
-            graphics.draw_ghost(surface, ghost[2], ghost[0] - cam_x, ghost[1] - cam_y, ghost[3])
+            graphics.draw_ghost(surface, ghost[2], (ghost[0] - cam_x) * ZOOM, (ghost[1] - cam_y) * ZOOM, ghost[3])
             ghost[3] -= 13
         self.ghosts = [g for g in self.ghosts if g[3] > 0]
 
         for depth, draw in parts:
             if depth < 0: draw()
+        cape = None
+        if NEW_ART and self.alive:
+            cape = graphics.soft_player.cloth(self.tick, self.x, self.y, height, anim, index, fx, fy)
+            back = graphics.soft_player.cloth_in_front(fx, fy)
+        if cape and not back:
+            graphics.draw_sprite(surface, cape, sx, sy - lift, *size)
         graphics.draw_sprite(surface, image, sx, sy - lift, *size, glow)
+        if cape and back:
+            graphics.draw_sprite(surface, cape, sx, sy - lift, *size)
         for depth, draw in sorted((p for p in parts if p[0] >= 0), key=lambda p: p[0]):
             draw()
 
         if self.alive and (self.swing_timer or self._follow_age() < self.TRAIL):
             self._draw_trail(surface, sx, sy)
         elif full:
-            graphics.draw_glint(surface, *tip, 0.4 + 0.15 * math.sin(self.tick * 0.5))
+            graphics.draw_glint(surface, *tip, (0.4 + 0.15 * math.sin(self.tick * 0.5)) * ZOOM)
         if self.stunned:
-            graphics.draw_stars(surface, sx, sy - 40, 15)
+            graphics.draw_stars(surface, sx, sy - int(48 * ZOOM if NEW_ART else 40), 15 * ZOOM)
 
     TRAIL = 5               # frames the streak of a swing takes to fade
 
     def _draw_trail(self, surface, sx, sy):
         m      = self.move
-        length = reach(self._striking(), m)
+        length = reach(self._striking(), m) * ZOOM
         heavy  = self._is_finisher() or self._weapon()["impact"] >= 3
         fh     = math.degrees(math.atan2(self.fy, self.fx))
         if self.swing_timer:
@@ -983,18 +993,18 @@ class Player:
             hand  = m.get("hand", 1)                 # with two weapons the streak is beside the middle
             sides = (-hand,) if hand else (-1, 1)
             for side in sides if self._off_weapon() else (0,):
-                ox, oy = self.fy * side * 7, -self.fx * side * 7 * 0.74
-                graphics.draw_stab(surface, sx + ox, sy + oy - self._lift(), self.fx, self.fy, length, prog)
+                ox, oy = self.fy * side * 7 * ZOOM, -self.fx * side * 7 * 0.74 * ZOOM
+                graphics.draw_stab(surface, sx + ox, sy + oy - self._lift() * ZOOM, self.fx, self.fy, length, prog)
         elif m["anim"] == "overhead" and 0.5 <= prog and self.swing_timer:
             bx, by = self.blast_spot()
-            graphics.draw_shockwave(surface, int(sx + bx - self.x), int(sy + by - self.y),
-                                    m["blast"] * min(1.0, 0.5 + (prog - 0.5) * 2), int(230 * (1.2 - prog)))
+            graphics.draw_shockwave(surface, int(sx + (bx - self.x) * ZOOM), int(sy + (by - self.y) * ZOOM),
+                                    m["blast"] * ZOOM * min(1.0, 0.5 + (prog - 0.5) * 2), int(230 * (1.2 - prog)))
 
     def _cross_path(self, sx, sy, side, prog):
         """(hand, tip) of one weapon along the last part of a cross cut."""
         path   = []
         fh     = math.degrees(math.atan2(self.fy, self.fx))
-        length = (self._weapon() if side > 0 else self._off_weapon() or self._weapon())["length"]
+        length = (self._weapon() if side > 0 else self._off_weapon() or self._weapon())["length"] * ZOOM
         for i in range(15):
             p    = lerp(max(0.0, prog - 0.6), prog, i / 14)
             spot = 1 + self._cross_time(p) * 3
@@ -1014,7 +1024,7 @@ class Player:
             spot = graphics.slash_spot(rel, self._side())
             a, b = (graphics.hand("player", self._sheet(), n, self.fx, self.fy, 1) for n in (int(spot), min(SLASH - 1, int(spot) + 1)))
             grip = (sx + lerp(a[0], b[0], spot % 1), sy + lerp(a[1], b[1], spot % 1))
-            path.append((grip, graphics.blade_tip(grip, fh + rel, self._pitch(rel), self._weapon()["length"])))
+            path.append((grip, graphics.blade_tip(grip, fh + rel, self._pitch(rel), self._weapon()["length"] * ZOOM)))
         return path
 
     def draw_status(self, surface, cam_x, cam_y):
