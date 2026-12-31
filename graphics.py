@@ -109,11 +109,14 @@ def hand(who, anim, i, fx, fy, side, scale_x=1.0, scale_y=1.0):
     return x * (1 + (scale_x - 1) * SQUASH), FEET + y * (1 + (scale_y - 1) * SQUASH), depth
 
 
-def blade_tip(grip, yaw, pitch, length):
-    """End of a weapon held at grip. yaw: direction on the ground, pitch: 90 = straight up."""
+def blade_tip(grip, yaw, pitch, length, even=0.0):
+    """End of a weapon held at grip. yaw: direction on the ground, pitch: 90 = straight up.
+    even: 0 = true perspective, 1 = about as long whichever way he looks. A blow is always 0: what you see is what hits."""
     a, p = math.radians(yaw), math.radians(pitch)
-    return (grip[0] + math.cos(a) * math.cos(p) * length,
-            grip[1] + (math.sin(a) * math.cos(p) - math.sin(p) * art_render.CP) * length)
+    x, y = math.cos(a) * math.cos(p), math.sin(a) * math.cos(p) - math.sin(p) * art_render.CP
+    seen = math.hypot(x, y) or 1
+    length *= lerp(1.0, (0.88 + (seen - 0.88) * 0.35) / seen, even)
+    return grip[0] + x * length, grip[1] + y * length
 
 
 def draw_shadow(surface, sx, sy, r):
@@ -160,16 +163,31 @@ def draw_sword(surface, start, end, golden=False, heavy=False, lift=0, shine=Non
                  (start[0] - r * SCALE, start[1] - r * SCALE - lift))
 
 
-def draw_shield(surface, x, y, color, rim):
+def draw_shield(surface, x, y, color, rim, yaw):
+    """Round shield that turns along. yaw: the way its front points."""
     def dark(c, f): return [int(v * f) for v in c]
-    s = pygame.Surface((18, 18), pygame.SRCALPHA)
-    for r, c in ((8, OUTLINE), (7, dark(rim, 0.5)), (6, dark(color, 0.72))):
-        pygame.draw.circle(s, c, (9, 9), r)
-    for px in (6, 12):                                      # planks
-        pygame.draw.line(s, dark(color, 0.5), (px, 5), (px, 13))
-    pygame.draw.circle(s, (150, 164, 186), (9, 9), 2)       # iron boss
-    s.set_at((8, 8), (228, 238, 248))
-    surface.blit(pygame.transform.scale(s, (36, 36)), (x - 18, y - 26))
+    ca, sa = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    wide   = 0.5 + 0.5 * abs(sa)                            # from the side you see it narrow
+    s      = pygame.Surface((26, 26), pygame.SRCALPHA)
+    def disc(r, c, off=0.0):
+        pygame.draw.polygon(s, c, [(13 + off + math.cos(t) * r * wide, 13 + math.sin(t) * r + math.cos(t) * r * ca * sa * 0.3)
+                                   for t in (i * math.tau / 24 for i in range(24))])
+    edge = -ca * 2                                          # its thickness, on the side of the arm
+    disc(8.6, OUTLINE, edge); disc(8.6, OUTLINE)
+    disc(7.4, dark(rim, 0.36), edge)
+    disc(7.4, dark(rim, 0.5))
+    front = sa > -0.3
+    disc(6.2, dark(color, 0.72 if front else 0.46))
+    for side in (-3, 3):                                    # planks
+        px, lean = 13 + side * wide, side * ca * sa * 0.3
+        pygame.draw.line(s, dark(color, 0.5 if front else 0.32), (px, 9 + lean), (px, 17 + lean))
+    if front:
+        px = 13 + ca * 1.5
+        pygame.draw.circle(s, (150, 164, 186), (px, 13), 2)  # iron boss
+        s.set_at((int(px) - 1, 12), (228, 238, 248))
+    else:
+        pygame.draw.line(s, (74, 48, 36), (13 - 5 * wide, 13), (13 + 5 * wide, 13), 2)      # strap
+    surface.blit(pygame.transform.scale(s, (52, 52)), (x - 26, y - 34))
 
 
 def draw_hammer(surface, start, end, golden=False, shine=None):

@@ -127,7 +127,7 @@ class Player:
         self.chained      = False           # this move follows straight on another one
         self.arc_from     = 0.0             # angle where the current sweep started
         self.targets      = []              # everything you can hit, set by the level
-        self.blades       = {1: [18.0, -38.0], -1: [-18.0, -38.0]}      # angle and pitch each weapon is shown at
+        self.blades       = {1: [18.0, -38.0, 1.0], -1: [-18.0, -38.0, 1.0]}     # angle and pitch each weapon is shown at, and how even
         self.vx = self.vy = 0.0             # walking speed, follows the keys smoothly
         self.hit_ids      = set()
         self.turns        = 1               # whirlwind: how many, and which one we are in
@@ -947,7 +947,7 @@ class Player:
                 return anim, COILS[anim] + 2, fx, fy, *(self._cross(1) if anim == "cross" else (0, 0)), True
             return ("chop", 4, fx, fy, 0, -8, True)
         # Carried at rest: a big weapon over the shoulder, a small one low at your side
-        rest = (5, 122) if two else (18, -38)
+        rest = (5, 108) if two else (18, -38)
         if state == "settle":
             sheet = slash if self._side() else anim if anim in COILS else "chop"
             first = SLASH if self._side() else len(ANIMS[sheet]) - 2
@@ -1022,17 +1022,19 @@ class Player:
             speed = 1.0 if exact else 0.4
             blade[0] += angle_diff(blade[0], yaw) * speed
             blade[1] += (pitch - blade[1]) * speed
+            blade[2] += ((0.0 if exact else 1.0) - blade[2]) * speed
             yaw, pitch = math.degrees(math.atan2(fy, fx)) + blade[0], blade[1]
             hx, hy, depth = self._hand(side)
             grip   = (sx + hx, sy + hy - lift)
-            tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"])
+            tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"], blade[2])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
             gold   = full or self.ambush and bool(self.windup or self.swing_timer)
             parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=gold, shine=self._shine(side))))
         if shield and yaw is not None:
             hx, hy, depth = self._hand(-1)
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
-                surface, int(sx + hx), int(sy + hy - lift + 8), shield["color"], shield["color_rim"])))
+                surface, int(sx + hx), int(sy + hy - lift + 8), shield["color"], shield["color_rim"],
+                math.degrees(math.atan2(fy, fx)) - (0 if self.blocking else 35))))
 
         image = self.body.picture()
         if self.lunging:
@@ -1707,7 +1709,8 @@ class Enemy:
             hx, hy, depth = graphics.hand(who, anim, index, self.fx, self.fy, 1, qx, qy)
             k      = graphics.bend_at(graphics.FEET - hy)       # the weapon goes along with a jolt
             grip   = (sx + hx + self.jolt.x * k, sy + hy + self.jolt.y * k)
-            tip    = graphics.blade_tip(grip, yaw, pitch, self.edef["blade"])
+            busy   = not self.broken and (self.windup_timer > 0 or self.anim_timer > 0)
+            tip    = graphics.blade_tip(grip, yaw, pitch, self.edef["blade"], even=0.0 if busy else 1.0)
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
             sword  = lambda: graphics.draw_held(surface, "greatsword" if heavy else "sword", grip, tip,
                                                 "steel" if heavy else "skin")
