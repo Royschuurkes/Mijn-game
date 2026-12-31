@@ -730,10 +730,10 @@ class BaseLevel(EquipMenu):
         if self.boss and self.boss.state != "jump_air":     # out of reach while it is in the air
             targets.append(self.boss)
 
-        if sp.dash_timer > 0:
-            for hit in sp.dash_hits(targets):
-                self._land_hit(*hit, {"hitstop": 3, "shake_strength": 6, "shake_duration": 10})
-            return
+        if sp.dust:                         # kicks off or lands hard
+            self.bursts.append(graphics.Rubble(sp.x - sp.fx * 8, sp.y - sp.fy * 8, int(12 * sp.dust), 0.5))
+            self.shake.kick(-sp.fx, -sp.fy, 7 * sp.dust)
+            sp.dust = 0
         for hit in sp.sword_hits(targets):
             self._land_hit(*hit, sp.move)
         if sp.landed:
@@ -772,7 +772,7 @@ class BaseLevel(EquipMenu):
         else:
             self.particles.blood_splatter(target.x, target.y, angle)
             blunt = sp._weapon()["class"] == "two-handed"
-            stab  = not swing or sp.move["anim"] in ("stab", "thrust")
+            stab  = sp.move["anim"] in ("stab", "thrust")
             if not blunt:
                 sound.play("hit_stab" if stab else "hit_blade")
             if blunt or impact >= 3:

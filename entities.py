@@ -93,10 +93,6 @@ class Player:
         self.stance     = Stance(PLAYER_STANCE, delay=STANCE_DELAY, regen=STANCE_REGEN)
         self.stun_timer = 0                 # stance broken: helpless for a moment
 
-        # Dash attack: gap-closer out of a dodge or a sprint
-        self.dash_timer = 0
-        self.dash_dx    = 0.0
-        self.dash_dy    = 0.0
         self.sprinting  = False
 
         # Damage / flinch
@@ -108,7 +104,7 @@ class Player:
 
         # The move being made. It goes: charging or windup -> swing -> recover
         self.move         = None            # move data from weapons.py
-        self.kind         = "combo"         # "combo", "guard" (stab from behind a block), "charged" or "special"
+        self.kind         = "combo"         # "combo", "guard" (stab from behind a block), "charged", "special" or "lunge"
         self.combo_step   = 0               # last combo hit made, 0 = start again
         self.combo_keep   = 0
         self.charging     = 0               # frames charged so far
@@ -129,6 +125,10 @@ class Player:
         self._turn        = 0
         self.landed       = False           # an earthquake just landed, the level shows it
         self.slammed      = False           # an overhead blow just hit the ground
+        self.fly_speed    = 0.0             # forward speed of a lunge
+        self.long_step    = False           # a blow straight out of a dodge reaches further
+        self.dust         = 0.0             # how hard he kicks off or lands, the level shows it
+        self.ghosts       = []              # where he just was, shown behind a lunge
         self.leap_dx      = 0.0
         self.leap_dy      = 0.0
 
@@ -193,8 +193,8 @@ class Player:
 
     @property
     def big_move(self):
-        """A charged or special attack."""
-        return self.kind in ("charged", "special")
+        """A charged or special attack, or a lunge."""
+        return self.kind in ("charged", "special", "lunge")
 
     def _is_finisher(self):
         """The big blows: end of the combo, charged and special attacks."""
@@ -210,7 +210,7 @@ class Player:
     # ── Moves ─────────────────────────────────────────────────────────────────
     def _ready(self):
         """Free to start a new move."""
-        return not (self.swing_timer or self.windup or self.charging or self.recover or self.dash_timer
+        return not (self.swing_timer or self.windup or self.charging or self.recover
                     or self.dodge_timer or self.flinch_timer or self.stun_timer)
 
     def _can_cancel(self):
@@ -221,9 +221,10 @@ class Player:
         """Drop whatever attack is going on."""
         self.move        = None
         self.kind        = "combo"
-        self.charging    = self.windup = self.swing_timer = self.recover = self.dash_timer = 0
+        self.charging    = self.windup = self.swing_timer = self.recover = 0
         self.combo_step  = self.combo_keep = 0
         self.step_in     = 0.0
+        self.long_step   = False
         self.move_age    = 99
         self.facing_locked = False
 
@@ -238,7 +239,7 @@ class Player:
         self.windup     = move.get("windup", 0)
         # A sweep starts where the previous one ended, or where the windup drew the blade back to
         self.arc_from   = move["arc"] / 2 + move.get("coil", self.COIL) if self.windup else start
-        if self.windup and move["anim"] == "thrust":
+        if self.windup and move["anim"] == "thrust" and kind == "combo":
             self.step_in = self.SWAY_BACK           # leans back, then throws himself forward
         if self.windup:
             self.combo_keep = self.COMBO_KEEP
@@ -272,6 +273,14 @@ class Player:
             far = min(m["distance"], max(0.0, self.aim_dist)) / self.swing_total
             self.leap_dx, self.leap_dy = self.aim_x * far, self.aim_y * far
             self.step_in = 0.0
+        if self.kind == "lunge":
+            n = self._flight()
+            self.fly_speed = self._step_length(m) * (1 - self.LUNGE_DRAG) / (1 - self.LUNGE_DRAG ** n)
+            self.step_in   = 0.0
+            self.dust      = 0.6
+            if m["anim"] == "thrust":
+                sound.play("thrust")
+        self.long_step = False
         if self.big_move or self._weapon()["impact"] >= 3:
             sound.play("swing_heavy")
         else:
@@ -279,43 +288,65 @@ class Player:
 
     SWAY_BACK = -1.6        # speed of the small step back before a thrust
     STEP_DRAG = 0.78        # how much speed of a step is left every frame
+    LUNGE_DRAG = 0.88       # a lunge starts at full speed and slows down in the air
+
+    def _flight(self):
+        """Frames of a lunge in the air. An overhead blow lands halfway its swing, a thrust later."""
+        return self.swing_total // 2 if self.move["anim"] == "overhead" else int(self.swing_total * 0.75)
+
+    @property
+    def lunging(self):
+        return self.kind == "lunge" and self.swing_timer > self.swing_total - self._flight()
+
+    @property
+    def rooted(self):
+        """Still getting up after an earthquake or a lunge."""
+        return self.kind in ("special", "lunge") and self.recover > 0 and not self._can_cancel()
+
+    def _lift(self):
+        """How high he is off the ground."""
+        if self.airborne:
+            part = 1 - self.swing_timer / self.swing_total
+        elif self.lunging:
+            part = (self.swing_total - self.swing_timer) / self._flight()
+        else:
+            return 0
+        return int(math.sin(part * math.pi) * self.move["height"])
 
     def _step_length(self, m):
         """Pixels to step out: just far enough to reach what you aim at, never through it."""
-        step   = m.get("step", self._weapon()["step"])
+        step   = m.get("step", self._weapon()["step"]) if self.kind != "lunge" else m["distance"]
+        if self.long_step:
+            step = max(step, 60)
         length = reach(self._weapon(), m)
         ahead  = self.move_dx * self.aim_x + self.move_dy * self.aim_y
         aim    = math.degrees(math.atan2(self.aim_y, self.aim_x))
         gaps   = [math.hypot(v.x - self.x, v.y - self.y) - v.radius for v in self.targets
                   if abs(angle_diff(aim, math.degrees(math.atan2(v.y - self.y, v.x - self.x)))) < self.AIM_CONE]
-        if ahead < -0.3:                            # walking backwards: you want to keep your distance
+        if ahead < -0.3 and self.kind != "lunge":   # walking backwards: you want to keep your distance
             step *= 0.25
-        elif gaps and min(gaps) < length + 60:
+        elif gaps and min(gaps) < length + max(60, step):
             step = min(step, max(4, min(gaps) - 0.62 * length))
-        elif ahead < 0.3:                           # no enemy and not walking forward
+        elif ahead < 0.3 and self.kind != "lunge" and not self.long_step:     # no enemy and not walking forward
             step *= 0.5
         return step
 
     def _try_attack(self):
-        """Next combo hit, or a dash attack. True when something started."""
-        if ((self.dodge_timer > 0 or self.sprinting) and not self.dash_timer
-                and not self.flinch_timer and not self.stun_timer):
+        """Next combo hit, or a lunge out of a sprint. True when something started."""
+        if self.flinch_timer or self.stun_timer:
+            return False
+        if self.sprinting:
             self._stop_move()
-            self.dash_timer  = CHARGE_FRAMES
-            self.dash_dx     = self.aim_x * CHARGE_SPEED
-            self.dash_dy     = self.aim_y * CHARGE_SPEED
-            self.dodge_timer = 0
-            self.sprinting   = False
-            self.hit_ids     = set()
-            self.fx, self.fy = self.lock_fx, self.lock_fy = self.aim_x, self.aim_y
-            self.facing_locked = True
-            sound.play("dodge")
+            self.sprinting = False
+            self._begin(self._weapon()["lunge"], "lunge")
             return True
+        dodged, self.dodge_timer = self.dodge_timer > 0, 0
         if not self._ready():
             return False
         if self.right_held and self._block_stats():     # behind your guard: no combo
             self._begin(GUARD_STAB, "guard")
             return True
+        self.long_step = dodged                     # strike straight out of a dodge
         combo = self._weapon()["combo"]
         step  = self.combo_step % len(combo) + 1
         self._begin(combo[step - 1], "combo", step)
@@ -326,7 +357,7 @@ class Player:
         move = self._special()
         if not move:
             return False
-        fresh = (self.kind == "combo" and not self.dash_timer and not self.dodge_timer and not self.hit_ids
+        fresh = (self.kind == "combo" and not self.dodge_timer and not self.hit_ids
                  and (self.windup or (self.swing_timer and self.move_age <= self.TOGETHER)))
         charging = self.charging and self.kind == "charged"
         if self.flinch_timer or self.stun_timer or not (self._ready() or fresh or charging):
@@ -356,7 +387,7 @@ class Player:
 
     def _try_dodge(self):
         """Dodge in the walking direction."""
-        if self.dodge_timer or self.dodge_cooldown or self.flinch_timer or self.stun_timer or self.dash_timer:
+        if self.dodge_timer or self.dodge_cooldown or self.flinch_timer or self.stun_timer:
             return False
         if not self._can_cancel():
             return False
@@ -415,7 +446,7 @@ class Player:
                     setattr(self, name, 0)
         self._update_charge()
         self.blocking = bool(self.right_held and self._block_stats() and not self.swing_timer and not self.windup
-                             and not self.charging and not self.dash_timer and not self.dodge_timer
+                             and not self.charging and not self.dodge_timer and not self.rooted
                              and not self.flinch_timer and not self.stun_timer)
 
     def _press_block(self):
@@ -423,7 +454,7 @@ class Player:
         stats = self._block_stats()
         if not stats:
             return True
-        if self.dodge_timer or self.dash_timer or self.flinch_timer or self.stun_timer or not self._can_cancel():
+        if self.dodge_timer or self.flinch_timer or self.stun_timer or not self._can_cancel():
             return False
         if self.swing_timer or self.windup:
             self._stop_move()
@@ -442,10 +473,10 @@ class Player:
 
     # ── Per-frame update ──────────────────────────────────────────────────────
     def _speed(self):
+        if self.windup and self.kind == "lunge": return PLAYER_SPEED        # keeps his momentum
         if self.windup or self.charging:   return PLAYER_SPEED * 0.45
         if self.swing_timer:               return PLAYER_SPEED * self.move.get("move", 0.35)
-        if self.recover and self.kind == "special" and not self._can_cancel():
-            return 0.0                              # still getting up after an earthquake
+        if self.rooted:                    return 0.0
         if self.recover:                   return PLAYER_SPEED * 0.8
         if self.blocking:                  return PLAYER_SPEED * 0.6
         if self.sprinting:
@@ -475,16 +506,16 @@ class Player:
         self.sprinting = bool(keys[pygame.K_LSHIFT] and (mx or my) and self._ready() and not self.blocking)
 
         # Movement
-        if self.dash_timer > 0:
-            dx, dy = self.dash_dx, self.dash_dy
-            self.dash_dx *= 0.82; self.dash_dy *= 0.82
-        elif self.flinch_timer > 0 or self.stunned:
+        if self.flinch_timer > 0 or self.stunned:
             dx, dy = self.flinch_dx, self.flinch_dy
             self.flinch_dx *= 0.8; self.flinch_dy *= 0.8
         elif self.dodge_timer > 0:
             dx, dy = self.dodge_dx, self.dodge_dy
         elif self.airborne:
             dx, dy = self.leap_dx, self.leap_dy
+        elif self.lunging:
+            dx, dy = self.fx * self.fly_speed, self.fy * self.fly_speed
+            self.fly_speed *= self.LUNGE_DRAG
         else:
             # Swings carry you forward, so you stay on top of what you hit
             speed   = self._speed()
@@ -527,24 +558,23 @@ class Player:
 
         # The current move
         self.move_age += 1
-        if self.dash_timer > 0:
-            self.dash_timer -= 1
-            if self.dash_timer == 0:                # flows straight into the first swing
-                self._begin(self._weapon()["combo"][0], "combo", 1)
-                if self.windup: self.windup = 3
-        elif self.windup > 0:
+        if self.windup > 0:
             self.windup -= 1
             if self.windup == 0:
                 self._swing()
         elif self.swing_timer > 0:
+            flying = self.lunging
             self.swing_timer -= 1
+            if flying and not self.lunging:         # comes down and slides on for a bit
+                self.step_in = 2.4
+                self.dust    = 1.0
             if self.swing_timer == self.swing_total // 2 and self.move["anim"] == "overhead":
                 self.slammed = True
                 sound.play("slam")
             if self.swing_timer == 0 and self.move["anim"] == "leap":
                 self.scale_x, self.scale_y = 1.6, 0.5
-        if self.swing_timer == 0 and self.dash_timer == 0:
-            self.facing_locked = self.kind == "special" and self.recover > 0 and not self._can_cancel()
+        if self.swing_timer == 0:
+            self.facing_locked = self.rooted
         if self.combo_keep > 0 and not self.windup:
             self.combo_keep -= 1
             if self.combo_keep == 0:
@@ -696,26 +726,9 @@ class Player:
     def hit_power(self):
         """(impact, stance damage) of the current attack, see stance.py."""
         weapon = self._weapon()
-        if not self.swing_timer:                # dash attack
-            return weapon["impact"], weapon["stance"]
         m = self.move
         stance = weapon["stance"] * m.get("stance_mult", 1.0) * lerp(1.0, m.get("power", (1, 1))[1], self.power)
         return weapon["impact"] + m.get("impact_bonus", 0), stance
-
-    def dash_hits(self, targets):
-        """Hits during the dash attack: the weapon points forward."""
-        if self.dash_timer <= 0:
-            return []
-        hits   = []
-        damage = self._damage() * self._weapon()["dash_damage"]
-        length = reach(self._weapon())
-        for v in targets:
-            dvx, dvy = v.x - self.x, v.y - self.y
-            dist     = math.hypot(dvx, dvy)
-            if v.id not in self.hit_ids and dist < length + v.radius and dvx * self.fx + dvy * self.fy > 0.8 * dist:
-                self.hit_ids.add(v.id)
-                hits.append((v, damage, self.fx, self.fy))
-        return hits
 
     # ── Drawing ───────────────────────────────────────────────────────────────
     def _pose(self):
@@ -732,11 +745,12 @@ class Player:
         anim   = m["anim"] if m else None
         after  = self._follow_age()
         follow = 6 if moving else self.FOLLOW
+        if self.kind == "lunge" and m:               # stays down in the lunge until he can get up
+            follow = max(follow, m["commit"] - self.swing_total)
 
         if not self.alive:                           state = "death"
         elif self.windup or self.charging:           state = "windup"
         elif self.swing_timer:                       state = "swing"
-        elif self.dash_timer:                        state = "lunge"
         elif self.stunned or self.flinch_timer:      state = "hurt"
         elif self.dodge_timer:                       state = "dash"
         elif self.blocking:                          state = "block"
@@ -752,7 +766,6 @@ class Player:
         if state == "hurt":   return "hurt", 0, fx, fy, 70, -25 if self.stunned else 20, False
         if state == "dash":   return "dash", t // 5, fx, fy, 165, 5, False
         if state == "smash":  return "smash", 0, fx, fy, 0, -12, True
-        if state == "lunge":  return ("slashr2", 6, fx, fy, 0, 0, False) if two else ("thrust", COILS["thrust"] + 2, fx, fy, 0, 0, False)
         if state == "block":  return "block", 1 + step % 8 if moving else 0, fx, fy, -80, 38, False
         if state == "windup":
             shake = math.sin(self.tick * 1.9) * 4 if self.charging and self.charging >= m["charge"] else 0
@@ -811,9 +824,7 @@ class Player:
         elif self.stunned and (self.stun_timer // 4) % 2 == 0:
             glow = (110, 80, 0)
 
-        lift = 0
-        if self.airborne:
-            lift = int(math.sin((1 - self.swing_timer / self.swing_total) * math.pi) * self.move["height"])
+        lift = self._lift()
         graphics.draw_shadow(surface, sx, sy, 17 if lift < 20 else 13)
 
         full   = bool(self.charging and self.charging >= self.move["charge"])
@@ -834,16 +845,22 @@ class Player:
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
                 surface, int(sx + hx), int(sy + hy + 8), shield["color"], shield["color_rim"])))
 
+        image = graphics.frame("player", anim, index, fx, fy)
+        if self.lunging:
+            self.ghosts.append([self.x, self.y - lift, image, 130])
+        for ghost in self.ghosts:
+            graphics.draw_ghost(surface, ghost[2], ghost[0] - cam_x, ghost[1] - cam_y, ghost[3])
+            ghost[3] -= 13
+        self.ghosts = [g for g in self.ghosts if g[3] > 0]
+
         for depth, draw in parts:
             if depth < 0: draw()
-        graphics.draw_sprite(surface, graphics.frame("player", anim, index, fx, fy), sx, sy - lift, *size, glow)
+        graphics.draw_sprite(surface, image, sx, sy - lift, *size, glow)
         for depth, draw in sorted((p for p in parts if p[0] >= 0), key=lambda p: p[0]):
             draw()
 
         if self.alive and (self.swing_timer or self._follow_age() < self.TRAIL):
             self._draw_trail(surface, sx, sy)
-        elif self.dash_timer:
-            graphics.draw_stab(surface, sx, sy, fx, fy, reach(weapon), 1 - self.dash_timer / CHARGE_FRAMES)
         elif full:
             graphics.draw_glint(surface, *tip, 0.4 + 0.15 * math.sin(self.tick * 0.5))
         if self.stunned:
@@ -869,7 +886,7 @@ class Player:
             else:
                 graphics.draw_ribbon(surface, self._blade_path(sx, sy, start - fh, head - fh), fade, heavy)
         elif m["anim"] in COILS and self.swing_timer:
-            graphics.draw_stab(surface, sx, sy, self.fx, self.fy, length, prog)
+            graphics.draw_stab(surface, sx, sy - self._lift(), self.fx, self.fy, length, prog)
         elif m["anim"] == "overhead" and 0.5 <= prog and self.swing_timer:
             bx, by = self.blast_spot()
             graphics.draw_shockwave(surface, int(sx + bx - self.x), int(sy + by - self.y),

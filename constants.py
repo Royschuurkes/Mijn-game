@@ -14,8 +14,6 @@ PLAYER_SPEED   = 3.0
 DODGE_SPEED    = 8.0
 DODGE_FRAMES   = 12
 DODGE_CD       = 20
-CHARGE_SPEED  = 14.0
-CHARGE_FRAMES = 13
 SPRINT_SPEED   = 1.7
 
 # ── Dodge slots and your own stance ───────────────────────────────────────────

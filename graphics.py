@@ -106,6 +106,14 @@ def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squas
     surface.blit(img, (sx - w // 2, int(sy + FEET - ground)))
 
 
+def draw_ghost(surface, img, sx, sy, alpha):
+    """Pale blue afterimage of a sprite."""
+    img = img.copy()
+    img.fill((90, 130, 200), special_flags=pygame.BLEND_RGB_ADD)
+    img.set_alpha(alpha)
+    draw_sprite(surface, img, int(sx), int(sy))
+
+
 def hand(who, anim, i, fx, fy, side, scale_x=1.0, scale_y=1.0):
     """Where a hand is on screen in this sprite frame, relative to the entity: (x, y, depth).
     side 1 = right, -1 = left. depth below 0: on the far side of the body."""

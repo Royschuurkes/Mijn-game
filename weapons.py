@@ -17,6 +17,7 @@
 #             stagger:     frames an enemy reels after a parry
 #   charged - move for holding the right button (only when there is no block)
 #   special - move for right + left
+#   lunge   - sprint + left: a long jump behind the weapon, with a real pause after landing
 #
 # Per move:
 #   anim         - "sweep_right", "sweep_left": level, across the body
@@ -37,6 +38,7 @@
 #   commit       - frames before you can dodge or block out of it (default 3)
 #   blast        - hits everything in a circle of this size, where the weapon lands
 #   charge       - frames to full charge, power - (damage, stance) multiplier at full charge
+#   distance, height - how far and high a leap or lunge carries you
 #   spins        - whirlwind: full turns of the body; the blade travels almost half a turn more
 #   knockback    - multiplier on how far a blow throws enemies
 #   hyper_armor  - you cannot be interrupted
@@ -49,7 +51,11 @@ WEAPONS = {
     "sword": {
         "name": "Iron Sword", "type": "melee", "class": "medium",
         "damage": 25.0, "length": 54, "impact": 2, "stance": 14, "step": 28,
-        "dash_damage": 1.3,
+        "lunge": {      # sprint + left
+            "anim": "thrust", "windup": 7, "swing_frames": 15, "cooldown": 30, "commit": 37,
+            "distance": 165, "height": 14, "arc": 0, "damage_mult": 1.6, "stance_mult": 1.6,
+            "impact_bonus": 1, "tolerance": 28, "reach": 6,
+            "hitstop": 7, "shake_strength": 11, "shake_duration": 14, "hit_squash": (1.9, 0.35)},
         "block": {"reduction": 0.55, "stance_cost": 1.2, "parry": 10, "stagger": 50},
         "combo": [
             {"anim": "rise", "windup": 5, "swing_frames": 9, "cooldown": 12,
@@ -77,7 +83,11 @@ WEAPONS = {
     "axe": {
         "name": "War Axe", "type": "melee", "class": "medium",
         "damage": 38.0, "length": 58, "impact": 2, "stance": 20, "step": 28,
-        "dash_damage": 1.3,
+        "lunge": {      # sprint + left
+            "anim": "overhead", "windup": 10, "swing_frames": 20, "cooldown": 32, "commit": 44,
+            "distance": 150, "height": 26, "arc": 0, "damage_mult": 1.6, "stance_mult": 1.6,
+            "impact_bonus": 1, "blast": 34,
+            "hitstop": 9, "shake_strength": 14, "shake_duration": 17, "hit_squash": (2.1, 0.3)},
         "block": {"reduction": 0.45, "stance_cost": 1.4, "parry": 8, "stagger": 60},
         "combo": [
             {"anim": "sweep_right", "windup": 5, "swing_frames": 12, "cooldown": 19,
@@ -101,7 +111,11 @@ WEAPONS = {
     "dagger": {
         "name": "Steel Dagger", "type": "melee", "class": "light",
         "damage": 13.0, "length": 32, "impact": 1, "stance": 3, "step": 22,
-        "dash_damage": 1.2,
+        "lunge": {      # sprint + left
+            "anim": "thrust", "windup": 5, "swing_frames": 12, "cooldown": 24, "commit": 29,
+            "distance": 150, "height": 12, "arc": 0, "damage_mult": 2.2, "stance_mult": 2.0,
+            "impact_bonus": 1, "tolerance": 28, "reach": 6,
+            "hitstop": 5, "shake_strength": 7, "shake_duration": 10, "hit_squash": (1.6, 0.5)},
         "block": {"reduction": 0.25, "stance_cost": 1.8, "parry": 0, "stagger": 0},
         "combo": [
             {"anim": "stab", "windup": 4, "swing_frames": 6, "cooldown": 11,  # one stab, as often as you like
@@ -115,7 +129,11 @@ WEAPONS = {
     "hammer": {
         "name": "Great Hammer", "type": "melee", "class": "two-handed", "two_handed": True,
         "damage": 46.0, "length": 60, "impact": 3, "stance": 34, "step": 32,
-        "dash_damage": 1.3,
+        "lunge": {      # sprint + left
+            "anim": "overhead", "windup": 13, "swing_frames": 24, "cooldown": 44, "commit": 56,
+            "distance": 150, "height": 34, "arc": 0, "damage_mult": 1.5, "stance_mult": 1.6,
+            "impact_bonus": 1, "blast": 48,
+            "hitstop": 12, "shake_strength": 17, "shake_duration": 22, "hit_squash": (2.2, 0.3)},
         "combo": [
             {"anim": "sweep_right", "windup": 9, "swing_frames": 13, "cooldown": 25,
              "arc": 150, "tolerance": 44, "damage_mult": 1.0, "commit": 9,

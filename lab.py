@@ -23,7 +23,8 @@ HELP = [
     "  (hammer)    hold: heavy blow",
     "Right + left  special attack",
     "  (shield)    one slow stab",
-    "Space dodge   Shift sprint",
+    "Shift sprint  + left: lunge",
+    "Space         dodge",
 ]
 
 

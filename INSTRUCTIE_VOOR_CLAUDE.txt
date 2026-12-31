@@ -111,6 +111,9 @@ Combat, one rule for every weapon:
   and no special: blocking is for defending, let go of it to attack
 - Two-handed: right (hold) = charged blow, right + left = leap with earthquake; cannot block
 - Light weapon: weak block, no parry; dual wielding comes in round 2
+- Every weapon: sprint + left = a long lunge, sword and dagger behind the point, axe and hammer as a
+  jumping blow. Hits hard, but you are stuck for a moment after it ("commit" and "cooldown" in "lunge")
+- Attacking straight out of a dodge: the first blow of the combo with a longer step
 
 There is NO stamina. Nothing may stop the player from acting:
 - Dodge slots: 2 to start with. After 1.5 s without dodging they return, one per second
@@ -358,7 +361,8 @@ WHERE WE LEFT OFF (31 December 2026, branch nieuwe-art)
 Done: all art for player and enemies, armor system, combat proof round 1 (no stamina, dodge slots,
 own stance, weapon in the hand, styles: sword, sword + shield, hammer), and after Roy's feedback the
 smoothness round (whole-body swings, adaptive step, enemies that tear loose, new sounds) and the
-power round (diagonal sword blows, dagger that only stabs, heavier impact, sharper sword sounds).
+power round (diagonal sword blows, dagger that only stabs, heavier impact, sharper sword sounds),
+and the sprint lunge: a big jump for every weapon, with a real pause after landing.
 Roy still has to play and hear it: python main.py --lab  (P plays every sound; Claude cannot listen,
 so Roy's ears decide). Sounds that still disappoint: tune sound.py, or CC0 recordings (ask first).
 
