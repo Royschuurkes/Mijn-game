@@ -118,9 +118,9 @@ def render(groups):
 
 # ── Running ──────────────────────────────────────────────────────────────────
 
-def stride(phase, pace, ahead, aside):
+def stride(phase, pace, ahead, aside, held=()):
     """One moment of a run. phase 0..1: a step with each foot. pace 0: jog, 1: sprint.
-    ahead, aside: the way he goes, compared to the way he looks."""
+    ahead, aside: the way he goes, compared to the way he looks. held: hands with something in them, 1 right, -1 left."""
     ground = .44 - .06 * pace                       # part of the time that a foot is on the ground
     length = 6.4 + 1.8 * pace
     wave   = math.cos(phase * math.tau)             # 1: right foot in front
@@ -137,7 +137,7 @@ def stride(phase, pace, ahead, aside):
     swing  = wave * (1 if ahead > -.3 else -1)
     return dict(feet=feet, bob=-(1.1 + .5 * pace) * math.cos(middle * 2 * math.tau),
                 side=(.7 - .3 * pace) * math.cos(middle * math.tau),
-                twist=(.34 + .16 * pace) * swing, hips=1.5 * swing, swing=swing, pace=pace)
+                twist=(.34 + .16 * pace) * swing, hips=1.5 * swing, swing=swing, pace=pace, held=held)
 
 
 # ── Cape and scarf ───────────────────────────────────────────────────────────
@@ -243,7 +243,7 @@ class Stranger:
             a._blend(character.Pose(**frames[(i + 1) % len(frames) if anim == "idle" else min(i + 1, len(frames) - 1)], gait=gait), t)
         return a
 
-    def update(self, tick, x, y, lift, anim, spot, fx, fy, exact=False, running=False, sprint=False):
+    def update(self, tick, x, y, lift, anim, spot, fx, fy, exact=False, running=False, sprint=False, held=()):
         """Move along with the game, once per tick. spot: frame of the animation, may lie between two."""
         self.angle = math.atan2(fy, fx)
         first = self.place is None
@@ -266,7 +266,7 @@ class Stranger:
             far = math.hypot(*step) * 2
             self.phase = (self.phase + min(far, 14) / (self.CYCLE[0] + (self.CYCLE[1] - self.CYCLE[0]) * self.pace)) % 1
             way = math.atan2(self.speed[1], self.speed[0]) - self.angle
-            gait = stride(self.phase, self.pace, math.cos(way), math.sin(way))
+            gait = stride(self.phase, self.pace, math.cos(way), math.sin(way), held)
         else:
             self.phase = .08                                                # the next run starts with a push off
         target = self._target(anim, spot, gait)

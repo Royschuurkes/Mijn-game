@@ -908,7 +908,8 @@ class Player:
         moving = self.anim_state in ("walk", "block") and math.hypot(self.move_dx, self.move_dy) > 0.1
         clock  = self.tick if self.alive else self.tick + 1 + self.anim_tick        # he still falls when time is up
         self.body.wear(self.save.get("armor"))
-        self.body.update(clock, self.x, self.y, lift, anim, spot, fx, fy, exact, moving, self.sprinting)
+        self.body.update(clock, self.x, self.y, lift, anim, spot, fx, fy, exact, moving, self.sprinting,
+                         held=(1, -1) if shield or off else (1,))
 
         glow = None
         if self.alive and self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:

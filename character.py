@@ -32,12 +32,16 @@ class Pose:
         if gait:
             self.foot = {s: (x, y, 1.6 + z) for s, (x, y, z) in gait["feet"].items()}
             self.z0  += gait["bob"]; self.side, self.hips = gait["side"], gait["hips"]
-            self.twist += gait["twist"]
-            if not hands:                                         # arms swing against the legs, the sword arm less
+            held = gait["held"]
+            self.twist += gait["twist"] * (1 - .3 * len(held))
+            if not hands:                                         # an empty hand swings against the legs, a full one stays in front
                 w, up = gait["swing"], 1.5 + gait["pace"]
-                hands = ((3 - w * 3.2, 6.8, 12 + abs(w) * .8), (1.5 + w * 5.5, -6.4, 12.2 + max(w, 0) * up + abs(w) * .5))
+                loose = lambda s, w: (1.5 + w * 5.5, s * 6.5, 12.2 + max(w, 0) * up + abs(w) * .5)
+                hands = ((4.6, 6.6, 12.6) if 1 in held else loose(1, -w), (5.4, -5.8, 13.6) if -1 in held else loose(-1, w))
         self.shoulder = {s: self.pt(0, s * 5, 18.8, 1) for s in (-1, 1)}
-        if hands: self.hand = {1: self.pt(*hands[0], 1), -1: self.pt(*hands[1], 1)}
+        if hands:                                                 # what he holds does not turn along with his shoulders
+            turn = lambda s: 0 if gait and s in gait["held"] else 1
+            self.hand = {1: self.pt(*hands[0], turn(1)), -1: self.pt(*hands[1], turn(-1))}
         elif hand is not None:
             # Past the shoulder the wrist takes over: the arm follows the blade only halfway
             a = math.radians(math.copysign(min(abs(hand), 65 + max(0, abs(hand) - 65) * .5), hand))
