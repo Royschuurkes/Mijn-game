@@ -1,7 +1,6 @@
-# art_render.py - Generates all pixel art. Run:  python art_render.py
-# Only part of it (faster):  python art_render.py wolf   (or: bear, archer, swordsman, warden, world)
-#
-# Shapes live in enemy_art.py; trees and ground are here. The player has no pictures: puppet.py draws him live.
+# art_render.py - Colours, shapes and outline of all pixel art, and the pictures of trees and ground.
+# Run:  python art_render.py   to make those pictures again.
+# The player and the enemies have no pictures: puppet.py draws them live.
 # Idea: every creature is a simple 3D puppet made of balls and cones. We "photograph"
 # it from 16 directions at low resolution, with few colours and a dark outline.
 # That gives pixel art that always matches the 360-degree controls.
@@ -100,15 +99,20 @@ def render_layer(prims, angle, W=72, H=72, ground=46, noise=0.0):
         rgb[ys, xs] = np.array(MAT[q[-1]])[np.digitize(l, [.12, .52, .86])]; depth[ys, xs] = t
     return rgb, depth
 
+_DARKER = [np.arange(256, dtype=np.uint8)]       # colour after 0..4 times darker
+for _ in range(4): _DARKER.append((_DARKER[-1] * .55).astype(np.uint8))
+_DARKER = np.array(_DARKER)
+
 def finish(rgb, depth):
     """Draw inner lines and the dark outline."""
-    solid = depth < 900; filled = solid.copy(); out = np.zeros((*solid.shape, 4), np.uint8)
-    out[solid, :3] = rgb[solid]; out[solid, 3] = 255
-    for step in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-        neighbor = np.roll(depth, step, (-2, -1)); bv = np.roll(solid, step, (-2, -1)); filled |= bv
-        edge = solid & bv & (depth - neighbor > 4.5)
-        out[edge, :3] = (out[edge, :3] * .55).astype(np.uint8)
-    out[filled & ~solid] = (*OUTLINE, 255)
+    solid = depth < 900; filled = solid.copy(); lines = np.zeros(solid.shape, np.uint8)
+    for a, b in ((np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1])):       # every pixel with its neighbour
+        step = depth[a] - depth[b]; both = solid[a] & solid[b]
+        lines[a] += both & (step > 4.5); lines[b] += both & (step < -4.5)
+        filled[a] |= solid[b]; filled[b] |= solid[a]
+    out = np.zeros((*solid.shape, 4), np.uint8)
+    out[filled] = (*OUTLINE, 255)
+    out[solid, :3] = _DARKER[lines[solid][:, None], rgb[solid]]
     return out
 
 def render(prims, angle, *a, **k): return finish(*render_layer(prims, angle, *a, **k))
@@ -159,26 +163,16 @@ def build(task):
     kind, *rest = task
     if kind == "tree":
         m, v = rest; img = tree(m, v); name = f"tree_{m}_{v}"
-    elif kind == "ground":
-        img = ground(); name = "ground"
     else:
-        import enemy_art                       # one row per direction, one column per frame
-        who, anim = rest[0].split("_", 1); size = enemy_art.ENEMIES[who][2]; name = rest[0]
-        fs = enemy_art.frames(who, anim)
-        img = np.concatenate([np.concatenate([render(q, d * math.tau / DIRS, size, size, size * GROUND) for q in fs], 1) for d in range(DIRS)], 0)
+        img = ground(); name = "ground"
     Image.fromarray(img).save(os.path.join(OUT, name + ".png"))
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    import enemy_art
-    tasks = [("anim", f"{n}_{a}") for n, (_, anims, _) in enemy_art.ENEMIES.items() for a in anims]
-    if len(sys.argv) > 1: tasks = [t for t in tasks if any(a in str(t[1]) for a in sys.argv[1:])]   # e.g. art_render.py wolf
-    if len(sys.argv) < 2 or "world" in sys.argv:
-        tasks += [("tree", m, v) for m in (1, 2) for v in range(4)] + [("ground",)]
+    tasks = [("tree", m, v) for m in (1, 2) for v in range(4)] + [("ground",)]
     with Pool(max(1, (os.cpu_count() or 2) * 5 // 8)) as pool:   # leave cores free for other work
         pool.map(build, tasks, chunksize=1)
     print("done:", len(tasks), "files in", OUT)
 
 if __name__ == "__main__":
-    import art_render               # share one colour table with character.py and enemy_art.py
-    art_render.main()
+    main()

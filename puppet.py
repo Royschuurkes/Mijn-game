@@ -1,10 +1,11 @@
-# puppet.py - Draws the player live, every frame again. No pictures on disk, so a change in
+# puppet.py - Draws the player and the enemies live. No pictures on disk, so a change in
 # character.py or armor.py is visible at once and every movement is smooth.
 #
 # render()    turns balls and cones into pixel art, with light, outline and depth
 # stride()    how he runs: legs, hips, shoulders, bounce
 # Cloth       cape and scarf: a net of points that lags behind
 # Stranger    puts it together: glides from pose to pose, leans into speed and swings back
+# Creature    the same for an enemy, but cheaper: no loose cloth and not a new picture every frame
 import math
 
 import numpy as np
@@ -12,10 +13,10 @@ import pygame
 
 import art_render
 import character
+import enemy_art
 from art_render import CP, GROUND, MAT, SP, cone, rotate
 
-SIZE  = 80                              # size of the drawing in art pixels
-FLOOR = SIZE * GROUND                   # height of the ground line in it
+SIZE  = 80                              # size of a drawing in art pixels
 LIGHT = np.array([-.5, .25, .83]) / np.linalg.norm([-.5, .25, .83])
 LIGHT = np.array([LIGHT[0], LIGHT[1] * SP - LIGHT[2] * CP, LIGHT[1] * CP + LIGHT[2] * SP], np.float32)     # as the camera sees it
 
@@ -28,9 +29,10 @@ def _view(angle):
     return np.array([[c, -s, 0], [s * SP, c * SP, -CP], [s * CP, c * CP, SP]], np.float32)
 
 
-def _pixels(left, right, top, bottom):
-    """All pixels inside a list of boxes: (which box, x, y)."""
-    x0, y0, x1, y1 = np.clip((np.floor(left), np.floor(top), np.ceil(right), np.ceil(bottom)), 0, SIZE).astype(np.int32)
+def _pixels(left, right, top, bottom, sheet):
+    """All pixels inside a list of boxes: (which box, x, y). sheet: (rows, columns)."""
+    x0, x1 = np.clip((np.floor(left), np.ceil(right)), 0, sheet[1]).astype(np.int32)
+    y0, y1 = np.clip((np.floor(top), np.ceil(bottom)), 0, sheet[0]).astype(np.int32)
     w   = x1 - x0
     n   = w * (y1 - y0)
     box = np.repeat(np.arange(len(n)), n)
@@ -39,10 +41,10 @@ def _pixels(left, right, top, bottom):
     return box, x0[box] + column, y0[box] + row
 
 
-def _capsules(ends, r):
+def _capsules(ends, r, sheet):
     """Cones with round ends. Gives (pixel, depth, shape) and a function for the normals of some of them."""
     lo, hi = (ends[..., :2] - r[..., None]).min(1), (ends[..., :2] + r[..., None]).max(1)
-    i, x, y = _pixels(lo[:, 0], hi[:, 0], lo[:, 1], hi[:, 1])
+    i, x, y = _pixels(lo[:, 0], hi[:, 0], lo[:, 1], hi[:, 1], sheet)
     a, ab  = ends[:, 0], ends[:, 1] - ends[:, 0]
     flat   = ab[:, 0] ** 2 + ab[:, 1] ** 2 + 1e-4
     steep  = ab[:, 2] / np.sqrt((flat + ab[:, 2] ** 2) * flat)
@@ -59,14 +61,14 @@ def _capsules(ends, r):
     ok     = np.flatnonzero(up > 0)
     up     = np.sqrt(up[ok])
     def normals(k): return np.stack((nx[ok[k]], ny[ok[k]], up[k])) / rad[ok[k]]
-    return y[ok] * SIZE + x[ok], (az + abz * t)[ok] + up, i[ok], normals
+    return y[ok] * sheet[1] + x[ok], (az + abz * t)[ok] + up, i[ok], normals
 
 
-def _balls(c, m):
+def _balls(c, m, sheet):
     """The same for balls and eggs. m: matrix that makes the shape out of a round ball."""
     s = m @ m.transpose(0, 2, 1); q = np.linalg.inv(s).astype(np.float32)
     ex, ey = np.sqrt(s[:, 0, 0]), np.sqrt(s[:, 1, 1])
-    i, x, y = _pixels(c[:, 0] - ex, c[:, 0] + ex, c[:, 1] - ey, c[:, 1] + ey)
+    i, x, y = _pixels(c[:, 0] - ex, c[:, 0] + ex, c[:, 1] - ey, c[:, 1] + ey, sheet)
     px, py = x + np.float32(.5) - c[i, 0], y + np.float32(.5) - c[i, 1]
     xx, xy, xz, yy, yz, zz = np.stack((q[:, 0, 0], q[:, 0, 1], q[:, 0, 2], q[:, 1, 1], q[:, 1, 2], q[:, 2, 2]))[:, i]
     b  = xz * px + yz * py
@@ -77,43 +79,70 @@ def _balls(c, m):
         o = ok[k]; u, v, w = px[o], py[o], z[k]
         n = np.stack((xx[o] * u + xy[o] * v + xz[o] * w, xy[o] * u + yy[o] * v + yz[o] * w, xz[o] * u + yz[o] * v + zz[o] * w))
         return n / np.sqrt((n * n).sum(0))
-    return y[ok] * SIZE + x[ok], c[i[ok], 2] + z, i[ok], normals
+    return y[ok] * sheet[1] + x[ok], c[i[ok], 2] + z, i[ok], normals
 
 
-def render(groups):
-    """groups = [(shapes, angle, bend)], bend moves points of the shapes. Gives an image array with colour and alpha."""
-    ends, thick, spots, sizes, cm, bm = [], [], [], [], [], []
-    for shapes, angle, bend in groups:
-        view = _view(angle)
-        k = [e for e in shapes if e[0] == "k"]; b = [e for e in shapes if e[0] == "b"]
-        ends.append(bend(np.array([(e[1], e[2]) for e in k], np.float32).reshape(-1, 2, 3)) @ view.T)
-        thick += [(e[3], e[4]) for e in k]; cm += [e[5] for e in k]
-        spots.append(bend(np.array([e[1] for e in b], np.float32).reshape(-1, 3)) @ view.T)
-        sizes.append(view[None] * np.array([e[2] for e in b], np.float32).reshape(-1, 1, 3)); bm += [e[3] for e in b]
-    middle = np.array((SIZE / 2, FLOOR, 0), np.float32)
-    cones  = _capsules(np.concatenate(ends) + middle, np.array(thick, np.float32))
-    balls  = _balls(np.concatenate(spots) + middle, np.concatenate(sizes))
+def render(figures):
+    """Draw one or more figures at once, that is much cheaper than one by one. A figure is (groups, size), a group
+    is (shapes, angle, bend): bend moves points of the shapes. Gives an image array with colour and alpha per figure."""
+    ends, thick, spots, sizes, cm, bm, cf, bf = [], [], [], [], [], [], [], []
+    wide  = max(size for _, size in figures)
+    sheet = (wide * len(figures), wide)                                      # all below each other
+    for n, (groups, size) in enumerate(figures):
+        floor  = n * wide + size * GROUND
+        middle = np.array((size / 2, floor, 0), np.float32)
+        for shapes, angle, bend in groups:
+            view = _view(angle)
+            k = [e for e in shapes if e[0] == "k"]; b = [e for e in shapes if e[0] == "b"]
+            ends.append(bend(np.array([(e[1], e[2]) for e in k], np.float32).reshape(-1, 2, 3)) @ view.T + middle)
+            thick += [(e[3], e[4]) for e in k]; cm += [e[5] for e in k]; cf += [floor] * len(k)
+            spots.append(bend(np.array([e[1] for e in b], np.float32).reshape(-1, 3)) @ view.T + middle)
+            sizes.append(view[None] * np.array([e[2] for e in b], np.float32).reshape(-1, 1, 3)); bm += [e[3] for e in b]; bf += [floor] * len(b)
+    cones = _capsules(np.concatenate(ends), np.array(thick, np.float32), sheet)
+    balls = _balls(np.concatenate(spots), np.concatenate(sizes), sheet)
     pix, depth = np.concatenate((cones[0], balls[0])), np.concatenate((cones[1], balls[1])).astype(np.float32)
 
-    front = np.full(SIZE * SIZE, -999., np.float32)                          # the closest shape wins
+    front = np.full(sheet[0] * wide, -999., np.float32)                      # the closest shape wins
     np.maximum.at(front, pix, depth)
     win   = np.flatnonzero(depth == front[pix])
     split = np.searchsorted(win, len(cones[0]))
     k, b  = win[:split], win[split:] - len(cones[0])
     shape = np.concatenate((cones[2][k], balls[2][b] + len(cm)))
     pix, depth = pix[win], depth[win]
-    height = (depth * SP - (pix // SIZE - FLOOR) * CP) / 120
+    height = (depth * SP - (pix // wide - np.array(cf + bf)[shape]) * CP) / 120
     light  = LIGHT @ np.concatenate((cones[3](k), balls[3](b)), 1) + np.clip(height, 0, .12)
     colors = np.array([MAT[m] for m in cm + bm], np.uint8)
-    rgb    = np.zeros((SIZE * SIZE, 3), np.uint8)
+    rgb    = np.zeros((sheet[0] * wide, 3), np.uint8)
     rgb[pix] = colors[shape, (light > .12).astype(int) + (light > .52) + (light > .86)]
-    far = np.where(front > -900, 200 - front, 999.).reshape(SIZE, SIZE)
+    far = np.where(front > -900, 200 - front, 999.).reshape(sheet)
     # Only the part with something in it gets its lines and outline
-    rows, columns = pix // SIZE, pix % SIZE
-    part = (slice(max(0, rows.min() - 1), rows.max() + 2), slice(max(0, columns.min() - 1), columns.max() + 2))
-    out  = np.zeros((SIZE, SIZE, 4), np.uint8)
-    out[part] = art_render.finish(rgb.reshape(SIZE, SIZE, 3)[part], far[part])
-    return out
+    r, c = pix // wide, pix % wide
+    part = (slice(max(0, r.min() - 1), r.max() + 2), slice(max(0, c.min() - 1), c.max() + 2))
+    out  = np.zeros((*sheet, 4), np.uint8)
+    out[part] = art_render.finish(rgb.reshape(*sheet, 3)[part], far[part])
+    return [out[n * wide:n * wide + size, :size] for n, (_, size) in enumerate(figures)]
+
+
+# ── Who gets a new picture ───────────────────────────────────────────────────
+
+crowd = []              # enemies that are drawn along with the player this frame
+
+
+def draw_together(bodies):
+    """New pictures for all these bodies, in one go."""
+    for body, out in zip(bodies, render([(b.figure(), b.size) for b in bodies])):
+        img        = pygame.image.frombuffer(out.tobytes(), (body.size, body.size), "RGBA").convert_alpha()
+        body.image = pygame.transform.scale(img, (body.size * 2, body.size * 2))
+
+
+def plan(bodies, load=0.0):
+    """The player is new every frame. Enemies take turns, two or three at a time: whoever does the most
+    or has waited longest goes first. In a group nobody sees that, and the game stays fast.
+    load: milliseconds the last picture of the game took; when that was a lot, fewer enemies are new."""
+    new = [b for b in bodies if b.image is None]
+    if new: draw_together(new)
+    waiting  = sorted((b for b in bodies if b.age * b.hurry >= 1), key=lambda b: -b.age * b.hurry)
+    crowd[:] = waiting[:3 if load < 7.5 else 2 if load < 10 else 1]
 
 
 # ── Running ──────────────────────────────────────────────────────────────────
@@ -209,6 +238,7 @@ def _cape(key):
 # ── The stranger ─────────────────────────────────────────────────────────────
 
 class Stranger:
+    size  = SIZE
     CYCLE = (66, 92)                    # pixels he covers in two steps: jog and sprint
 
     def __init__(self):
@@ -297,17 +327,17 @@ class Stranger:
         return p.fall_over(q)
 
     def picture(self):
-        if self.image is None: self.image = self._draw()
+        if self.image is None:
+            draw_together([self] + crowd)
+            crowd.clear()
         return self.image
 
-    def _draw(self):
+    def figure(self):
         groups = [(self.shapes(), self.angle, self._bent)]
         if self.pose.fall < .3:
             loose = self.cape[1].shapes(self.cape[0], 1.6, 1.8) if self.cape else self.tail.shapes("scarf", 1.6, 1)
             groups.append((loose, 0, lambda p: p))
-        out = render(groups)
-        img = pygame.image.frombuffer(out.tobytes(), (SIZE, SIZE), "RGBA").convert_alpha()
-        return pygame.transform.scale(img, (SIZE * 2, SIZE * 2))
+        return groups
 
     def _on_screen(self, p):
         x, y = rotate(p[0], p[1], self.angle)
@@ -323,3 +353,127 @@ class Stranger:
         if key not in self._spots:
             self._spots[key] = self._target(anim, key[1], None).hand[side]
         return self._on_screen(self._bent(np.array(self._spots[key])))
+
+
+# ── Enemies ──────────────────────────────────────────────────────────────────
+
+def _mix(a, b, t):
+    """Halfway two poses, for everything that is a number."""
+    if isinstance(a, dict): return {k: _mix(a[k], b[k], t) for k in a} if a.keys() == b.keys() else (a if t < .5 else b)
+    if isinstance(a, tuple): return tuple(_mix(p, q, t) for p, q in zip(a, b))
+    return a + (b - a) * t if isinstance(a, (int, float)) and isinstance(b, (int, float)) else a
+
+
+class Creature:
+    """One living enemy. update() is cheap and runs every tick; figure() works out the body, only when it
+    is his turn for a new picture (see plan)."""
+    CYCLE = {"wolf": 37, "bear": 64, "warden": 48}      # pixels covered in two steps
+    TALL  = {"wolf": 15, "bear": 42, "warden": 23}      # a lean bends the body from the ground up to here
+    LOOPS = ("broken", "stun", "scrape", "crouch")
+    HURRY = {"sleep": .07, "idle": .35, "walk": 1}      # the rest is action: 3
+    born  = 0
+
+    def __init__(self, who, angle=0.0):
+        self.who, self.angle = who, angle
+        self.shape, self.anims, self.size = enemy_art.ENEMIES[who]
+        Creature.born += 1
+        self.clock  = Creature.born * 37                # nobody breathes in step
+        self.anim, self.spot = "idle", 0
+        self.phase  = 0.0
+        self.place  = None
+        self.speed  = [0.0, 0.0]
+        self.lean, self.sway = [0.0, 0.0], [0.0, 0.0]   # springs along with his speed
+        self.flow, self.pull = [0.0, 0.0], [0.0, 0.0]   # his cloth, slower and looser
+        self.points = {}                                # the body as you see it now, on its way to the pose
+        self.hands  = {}
+        self.follow = 1.0
+        self.age    = 0                                 # ticks since his last picture
+        self.hurry  = 1
+        self.image  = None
+
+    def update(self, x, y, angle, anim, spot=0.0, turn=.35):
+        """Move along with the game, once per tick. spot: frame of the animation, may lie between two."""
+        px, py     = self.place or (x, y)
+        self.place = (x, y)
+        dx, dy     = x - px, y - py
+        if abs(dx) + abs(dy) > 60: dx = dy = 0
+        for i, v in enumerate((dx, dy)):
+            self.speed[i] += (v - self.speed[i]) * .25
+            v = max(-3.2, min(3.2, self.speed[i] * .8))
+            self.sway[i] += (v - self.lean[i]) * .10 - self.sway[i] * .24
+            self.lean[i] += self.sway[i]
+            self.pull[i] += (self.speed[i] - self.flow[i]) * .05 - self.pull[i] * .14
+            self.flow[i] += self.pull[i]
+        self.angle += ((angle - self.angle + math.pi) % math.tau - math.pi) * turn
+        if anim == "walk":
+            self.phase = (self.phase + min(math.hypot(dx, dy), 14) / self.CYCLE.get(self.who, 40)) % 1
+        self.anim, self.spot = anim, spot
+        self.hurry  = self.HURRY.get(anim, 3)
+        self.clock += 1
+        self.age   += 1
+
+    def _pose(self):
+        """What to draw, as numbers for the shape function."""
+        t, human = self.clock, self.who not in ("wolf", "bear")
+        breath = .5 + .5 * math.sin(t * .07)
+        if self.anim == "idle":
+            pose = dict(breath=breath * (.8 if human else 1))
+            if self.who == "wolf": pose["sway"] = math.sin(t * .04)
+            if self.who == "bear": pose["nod"]  = -.05 * breath
+        elif self.anim == "sleep":
+            pose = dict(pose="sleep", breath=.5 + .5 * math.sin(t * .04))
+        elif self.anim == "walk":
+            wave = math.sin(self.phase * math.tau)
+            if self.who == "wolf":   pose = dict(phase=self.phase)
+            elif self.who == "bear": pose = dict(step=self.phase, nod=math.sin(self.phase * math.tau * 2) * .06, turn=wave * .08)
+            else:
+                way  = math.atan2(self.speed[1], self.speed[0]) - self.angle
+                pose = dict(lean=.12, gait=stride(self.phase, -1, math.cos(way), math.sin(way), (-1,) if self.who == "archer" else (1,)))
+        elif self.anim == "charge":
+            pose = dict(gallop=t / 18 % 1, nod=-.1, jaw=.6)
+        else:
+            frames = self.anims[self.anim]
+            last   = len(frames) - 1
+            i      = int(self.spot)
+            if self.anim in self.LOOPS: a, b = frames[i % len(frames)], frames[(i + 1) % len(frames)]
+            else:                       a, b = frames[min(i, last)], frames[min(i + 1, last)]
+            pose = _mix(a, b, self.spot - i)
+        if human:
+            ahead, aside = rotate(*self.flow, -self.angle)
+            pose = dict(pose, flow=(max(-.3, min(1.1, ahead * .35)), max(-1, min(1, aside * .3)), t * .22), hands_at={})
+        return pose
+
+    def figure(self):
+        pose  = self._pose()
+        known = .3 if self.anim in ("idle", "sleep") else .5
+        self.follow = 1 - (1 - known) ** max(1, self.age)
+        self.age    = 0
+        q = self.shape(**pose)
+        if self.anim == "death" and self.spot >= 2: q = enemy_art.dead_eyes(q)
+        for s, p in pose.get("hands_at", {}).items():
+            p   = np.array(p, np.float32) * (1.2 if self.who == "warden" else 1)
+            old = self.hands.get(s, p)
+            self.hands[s] = old + (p - old) * self.follow
+        return [(q, self.angle, self._glide)]
+
+    def _glide(self, p):
+        """Points of the body on their way from the last picture to this pose."""
+        old = self.points.get(p.ndim)
+        if old is not None and old.shape == p.shape: p = old + (p - old) * self.follow
+        self.points[p.ndim] = p
+        return self._bent(p)
+
+    def _bent(self, p):
+        """The feet stay, the head goes furthest."""
+        lx, ly = rotate(*self.lean, -self.angle)
+        return p + (np.maximum(0, p[..., 2:] / self.TALL.get(self.who, 19)) ** 1.4 * (lx, ly, -.02 * (lx * lx + ly * ly))).astype(np.float32)
+
+    def picture(self):
+        if self.image is None: draw_together([self])
+        return self.image
+
+    def hand(self, side):
+        """Where a hand is in his picture, compared to his feet: (x, y, depth)."""
+        p = self._bent(self.hands[side])
+        x, y = rotate(p[0], p[1], self.angle)
+        return float(x) * 2, float(y * SP - p[2] * CP) * 2, float(y)

@@ -1,6 +1,7 @@
 # enemy_art.py - Shapes and animations of every enemy.
 # Each creature is a function that returns balls and cones for one pose; ANIMS lists the frames.
-# After a change, run:  python art_render.py bear   (or: wolf, archer, swordsman, warden)
+# There are no pictures of them: puppet.py draws them live. A pose always gives the same number of shapes,
+# because one pose glides into the next shape by shape (only a sleeping wolf jumps up).
 # Units: x = forward, y = sideways (right is +), z = up.
 import math
 
@@ -90,9 +91,8 @@ def bear(step=None, gallop=None, rear=0., crouch=0., breath=0., nod=0., jaw=0., 
     q += [cone(tuple(neck), head(7, 0, 0), 8, 7, "bear"), ball(head(8.4, 0, .6), (6.8, 7, 6.4), "bear"),
           cone(head(12.4, 0, -.8), head(17.6, 0, -1.4), 3.9, 3, "muzzle"), ball(head(20, 0, .2), (1.5, 1.8, 1.3), "void")]
     q.append(cone(head(11.5, 0, -3.4 - jaw), head(16.4, 0, -4 - jaw * 3.4), 2.8, 2, "bear_dark"))
-    if jaw:
-        q.append(cone(head(12, 0, -3 - jaw), head(16.4, 0, -2.8 - jaw * 2), 2.4, 1.9, "mouth"))
-        q += [cone(head(17.4, s * 1.9, -3.2), head(17.6, s * 1.9, -5.6), .8, .3, "bone") for s in (-1, 1)]
+    q.append(cone(head(12, 0, -3 - jaw), head(16.4, 0, -2.8 - jaw * 2), 2.4, 1.9, "mouth"))
+    q += [cone(head(17.4, s * 1.9, -1.4), head(17.6, s * 1.9, -1.4 - 4.2 * min(1, jaw * 3)), .8, .3, "bone") for s in (-1, 1)]
     for s in (-1, 1):
         q += [ball(head(5.6, s * 5.6, 5.8), (1.9, 2.8, 2.9), "bear"), ball(head(6.6, s * 5.7, 5.8), (1.4, 1.7, 1.8), "bear_dark"),
               ball(head(13.4, s * 3.3, 2.4), 1.25, "eye_wolf"), cone(head(12.6, s * 1.8, 4.6), head(11, s * 5.2, 5), 1.3, 1, "bear_dark")]
@@ -175,7 +175,7 @@ def wolf(phase=None, pose="run", breath=0., sway=0., jaw=0., fall=0.):
           ball((11 + f, 0, hz + 4.6), (3.9, 3.8, 3.4), "fur"),
           cone((12.5 + f, 0, hz + 4.1), (17.4 + f, 0, hz + 3.2), 2.2, 1.3, "fur"), ball((18.6 + f, 0, hz + 3.7), .95, "void"),
           cone((12 + f, 0, hz + 2.4 - jaw * .5), (16 + f, 0, hz + 1.8 - jaw * 2.4), 1.6, 1, "ruff")]
-    if jaw: q.append(cone((13 + f, 0, hz + 2.6 - jaw * .4), (16 + f, 0, hz + 2.6 - jaw), 1.3, .9, "mouth"))
+    q.append(cone((13 + f, 0, hz + 2.6 - jaw * .4), (16 + f, 0, hz + 2.6 - jaw), 1.3, .9, "mouth"))
     # Scruffy mane
     for x, y, u in ((6, 0, 7.6), (3, -3, 6.4), (3, 3, 6.4), (-1, 0, 5.4), (7.5, -4, 4.6), (7.5, 4, 4.6)):
         q.append(cone((x + f * .6, y, z + u - 1.6), (x - 4.6 + f * .4, y * 1.25, z + u + (1.6 if pose == "crouch" else .4)), 2, .5, "mane"))
@@ -263,9 +263,8 @@ def archer(p, bow=None, **_):
     q  += [cone(pts[i], pts[i + 1], .95, .95, "wood") for i in range(8)]
     nock = p.hand[1] if bow else (pts[0][0], hy, hz)
     q  += [cone(end, nock, .35, .35, "bone") for end in (pts[0], pts[-1])]
-    if bow is not None:
-        q += [cone(p.hand[1], (hx + 4, hy, hz + .4), .55, .55, "wood"), ball((hx + 5, hy, hz + .4), 1.1, "steel")]
-    return q
+    tip = (hx, hy, hz + .4) if bow is None else (hx + 5, hy, hz + .4)                                   # no arrow: hidden in his hand
+    return q + [cone(tip if bow is None else p.hand[1], tip, .55, .55, "wood"), ball(tip, 1.1, "steel")]
 
 
 def warden(p, **_):
@@ -302,8 +301,11 @@ AIM   = [dict(hands=((9 - 8.5 * b, 2.4, 19.4), (10.5, -1.6, 19.4)), bow=b, crouc
 
 
 def _human(draw):
-    def shapes(bow=None, **pose):
+    def shapes(bow=None, flow=None, hands_at=None, **pose):
+        """flow: how his cloth hangs | hands_at: gets the spot of both hands"""
         p = Pose(**pose)
+        if flow: p.flow = flow; p.sway += math.sin(flow[2]) * .5 * abs(flow[0])
+        if hands_at is not None: hands_at.update(p.hand)
         return p.fall_over(draw(p, bow=bow))
     return shapes
 
@@ -318,11 +320,13 @@ ENEMIES = {
 }
 
 
+def dead_eyes(q):
+    """The light in the eyes goes out."""
+    return [(*e[:-1], "void") if e[-1].startswith("eye") else e for e in q]
+
+
 def frames(name, anim):
     """Shapes of every frame of one animation."""
     draw, anims, _ = ENEMIES[name]
     out = [draw(**pose) for pose in anims[anim]]
-    if anim == "death":                     # the light in the eyes goes out
-        for i in range(len(out) // 2, len(out)):
-            out[i] = [(*e[:-1], "void") if e[-1].startswith("eye") else e for e in out[i]]
-    return out
+    return out[:len(out) // 2] + [dead_eyes(q) for q in out[len(out) // 2:]] if anim == "death" else out

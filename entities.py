@@ -1192,7 +1192,8 @@ class Enemy:
         self.glint           = 0            # flash that says: this can be parried
         self.lunge_dx        = 0.0; self.lunge_dy = 0.0
         self.strafe          = random.choice((-1, 1))
-        self.walker          = graphics.Walker(self.x, self.y)
+        self.body            = puppet.Creature(self.SPRITES.get(enemy_type, "swordsman"), math.pi / 2)
+        self.still           = 9            # ticks since it last took a step
 
         # Wolf state machine
         self.wolf_state      = "afstand"
@@ -1649,33 +1650,27 @@ class Enemy:
         sword = None
         if self.edef["ai"] == "melee":
             sword = "heavy" if self.type == "iron_warden" else "light"
-        return graphics.Corpse(self.SPRITES.get(self.type, "swordsman"), self.x, self.y, self.fx, self.fy,
+        return graphics.Corpse(self.body, self.x, self.y, self.fx, self.fy,
                                (self.flinch_dx * 0.5, self.flinch_dy * 0.5), sword, jolt=self.jolt)
 
-    def _sprite_frame(self):
-        """Pick the sprite frame that belongs to the current AI state."""
-        who   = self.SPRITES.get(self.type, "swordsman")
-        ticks = pygame.time.get_ticks()
-        self.walker.update(self.x, self.y)
-        anim, index = ("walk", self.walker.phase) if self.walker.walking else ("idle", ticks // 230)
-
+    def animate(self):
+        """Once per tick: tell the body what this enemy is doing."""
+        t, who = self.body.clock, self.body.who
+        x, y   = self.body.place or (self.x, self.y)
+        self.still = 0 if math.hypot(self.x - x, self.y - y) > 0.15 else self.still + 1
+        anim, spot = "walk" if self.still < 6 else "idle", 0
         if who == "wolf":
-            if self.sleeping:                 anim, index = "sleep", ticks // 420
+            if self.sleeping:                 anim = "sleep"
             elif self.flinch_timer > 0 or self.broken: anim = "hurt"
-            elif self.wolf_state == "windup": anim, index = "crouch", ticks // 70
+            elif self.wolf_state == "windup": anim, spot = "crouch", t / 5
             elif self.wolf_state == "dash":   anim = "leap"
-        elif self.broken:
-            anim, index = "broken", ticks // 160
-        elif self.flinch_timer > 0:
-            anim = "hurt"
-        elif self.windup_timer > 0:
-            anim, index = "swing", 0
+        elif self.broken:                     anim, spot = "broken", t / 10
+        elif self.flinch_timer > 0:           anim = "hurt"
+        elif self.windup_timer > 0:           anim = "swing"
         elif who == "archer":
-            if self.aim_timer > 0:
-                anim, index = "aim", 3 * (1 - self.aim_timer / (self.edef["aim_frames"] + 1))
-        elif self.anim_timer > 0:
-            anim, index = "swing", round(graphics.slash_spot(self._swing_angle(), 1))
-        return who, anim, index
+            if self.aim_timer > 0:            anim, spot = "aim", 2 * (1 - self.aim_timer / (self.edef["aim_frames"] + 1))
+        elif self.anim_timer > 0:             anim, spot = "swing", graphics.slash_spot(self._swing_angle(), 1)
+        self.body.update(self.x, self.y, math.atan2(self.fy, self.fx), anim, spot)
 
     def _swing_angle(self):
         """Sword angle relative to facing during a melee attack."""
@@ -1698,7 +1693,7 @@ class Enemy:
             glow = (int(130 * g), int(90 * g), int(20 * g))
         # A sleeping wolf already lies flat; squashing it again looks wrong
         qx, qy = (1.0, 1.0) if self.sleeping else (self.scale_x, self.scale_y)
-        who, anim, index = self._sprite_frame()
+        image = self.body.picture()
         sword = None
         if self.edef["ai"] == "melee":
             fh = math.degrees(math.atan2(self.fy, self.fx))
@@ -1706,7 +1701,8 @@ class Enemy:
             elif self.windup_timer > 0: yaw, pitch = fh - 125, 0
             elif self.anim_timer > 0:   yaw, pitch = fh + self._swing_angle(), 0
             else:                       yaw, pitch = fh + 18, -38
-            hx, hy, depth = graphics.hand(who, anim, index, self.fx, self.fy, 1, qx, qy)
+            hx, hy, depth = self.body.hand(1)
+            hx, hy = hx * (1 + (qx - 1) * graphics.SQUASH), graphics.FEET + hy * (1 + (qy - 1) * graphics.SQUASH)
             k      = graphics.bend_at(graphics.FEET - hy)       # the weapon goes along with a jolt
             grip   = (sx + hx + self.jolt.x * k, sy + hy + self.jolt.y * k)
             busy   = not self.broken and (self.windup_timer > 0 or self.anim_timer > 0)
@@ -1716,13 +1712,12 @@ class Enemy:
                                                 "steel" if heavy else "skin")
         graphics.draw_shadow(surface, sx, sy, r + 4)
         if sword and depth < 0: sword()
-        graphics.draw_sprite(surface, graphics.frame(who, anim, index, self.fx, self.fy), sx, sy, qx, qy, glow, jolt=self.jolt)
+        graphics.draw_sprite(surface, image, sx, sy, qx, qy, glow, jolt=self.jolt)
         if sword and depth >= 0: sword()
 
         if self.sleeping:
             bob = int(math.sin(pygame.time.get_ticks() * 0.0015) * 5)
-            zs  = pygame.font.Font(None, 22).render("z z z", True, (160, 185, 255))
-            surface.blit(zs, (sx - zs.get_width() // 2, sy - r - 12 + bob))
+            graphics.draw_snore(surface, sx, sy - r - 12 + bob)
 
         if self.burning_timer > 0:
             puls   = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() * 0.015)
@@ -1816,10 +1811,9 @@ class Boss:
         self.burning_timer = 0; self.burning_tick = 0
 
         # Sprite animation
-        self.walker   = graphics.Walker(self.x, self.y)
+        self.body     = puppet.Creature("bear", math.pi / 2)
+        self.still    = 9
         self.look     = math.pi / 2     # direction the sprite faces, turns with some weight
-        self.art_tick = 0
-        graphics.preload("bear")
 
         # Cache attack data for quick access
         self._atk = self.bdef["attacks"]
@@ -2161,7 +2155,7 @@ class Boss:
 
     # ── Drawing ───────────────────────────────────────────────────────────────
     def corpse(self):
-        return graphics.Corpse("bear", self.x, self.y, math.cos(self.look), math.sin(self.look), stays=True, jolt=self.jolt)
+        return graphics.Corpse(self.body, self.x, self.y, math.cos(self.look), math.sin(self.look), stays=True, jolt=self.jolt)
 
     def _turn(self):
         """Turn the sprite. A heavy animal does not spin around while it strikes, lands or lies stunned."""
@@ -2176,11 +2170,12 @@ class Boss:
         diff = (target - self.look + math.pi) % math.tau - math.pi
         self.look += max(-speed, min(speed, diff))
 
-    def _sprite_frame(self):
-        """Pick the sprite frame that belongs to the current attack."""
-        self.walker.update(self.x, self.y)
-        self.art_tick += 1
-        t     = self.art_tick
+    def animate(self):
+        """Once per tick: tell the body what the bear is doing."""
+        self._turn()
+        x, y  = self.body.place or (self.x, self.y)
+        self.still = 0 if math.hypot(self.x - x, self.y - y) > 0.15 else self.still + 1
+        t     = self.body.clock
         state = self.state
         atk   = self._atk
         def prog(total): return max(0.0, min(0.999, 1.0 - self.state_timer / max(1, total)))
@@ -2189,20 +2184,20 @@ class Boss:
         if state == "melee_windup":      anim, i = "windup", prog(atk["melee"]["windup"]) * 3
         elif state == "melee_attack":    anim, i = swipe, min(4, prog(atk["melee"]["frames"]) * 7)
         elif state == "melee_combo_gap": anim, i = swipe, 4
-        elif state == "charge_windup":   anim, i = "scrape", t // 5
-        elif state == "charge":          anim, i = "charge", t // 3
+        elif state == "charge_windup":   anim, i = "scrape", t / 5
+        elif state == "charge":          anim, i = "charge", 0
         elif state == "stamp_windup":    anim, i = "rear", min(3, prog(atk["stamp"]["windup"]) * 5)
         elif state == "stamp_active":    anim, i = "slam", 0
-        elif state == "broken":          anim, i = "stun", t // 9
+        elif state == "broken":          anim, i = "stun", t / 9
         elif state == "reel":            anim, i = "rear", 1 if self.state_timer > 14 else 0
         elif state == "jump_windup":     anim, i = "jump", 0
         elif state == "jump_air":        anim, i = "jump", 1 + prog(atk["jump"]["airtime"]) * 3
         elif state == "jump_land":
-            anim, i = ("slam", 0) if prog(atk["jump"]["stun_duration"]) < 0.15 else ("stun", t // 9)
+            anim, i = ("slam", 0) if prog(atk["jump"]["stun_duration"]) < 0.15 else ("stun", t / 9)
         elif self.shockwave_rings:       anim, i = "slam", 1
-        elif self.walker.walking:        anim, i = "walk", self.walker.phase
-        else:                            anim, i = "idle", t // 14
-        return graphics.frame("bear", anim, i, math.cos(self.look), math.sin(self.look))
+        elif self.still < 6:             anim, i = "walk", 0
+        else:                            anim, i = "idle", 0
+        self.body.update(self.x, self.y, self.look, anim, i, turn=1)
 
     def draw_ground_effects(self, surface, cam_x, cam_y):
         """Warnings and shockwaves: under every character, at exactly the size that hits."""
@@ -2232,7 +2227,6 @@ class Boss:
         sx, sy  = int(self.x - cam_x), int(self.y - cam_y)
         r       = self.radius
         body_sy = sy - int(self.jump_height)
-        self._turn()
 
         glow = None
         if self.hit_stop > 0:
@@ -2242,7 +2236,7 @@ class Boss:
             glow = (int(90 * p), int(24 * p), 0)
 
         graphics.draw_shadow(surface, sx, sy, int((r + 14) * max(0.45, 1.0 - self.jump_height / 200)))
-        graphics.draw_sprite(surface, self._sprite_frame(), sx, body_sy, self.scale_x, self.scale_y, glow, squash=0.15, jolt=self.jolt)
+        graphics.draw_sprite(surface, self.body.picture(), sx, body_sy, self.scale_x, self.scale_y, glow, squash=0.15, jolt=self.jolt)
 
         if self.state == "melee_attack":
             prog = 1.0 - self.state_timer / self._atk["melee"]["frames"]

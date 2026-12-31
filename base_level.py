@@ -1,6 +1,6 @@
 # base_level.py - Shared level logic for all level types
 # Subclass this and implement the abstract methods to create a new level.
-import math, random, pygame
+import math, random, time, pygame
 from constants import *
 from entities import Player, Enemy, Boss, Arrow, STABS, normalize, angle_diff
 from effects import Particle, ScreenShake, FreezeFrames, ParticleSystem, DamageNumberSystem, HitFlash, Blood
@@ -9,6 +9,7 @@ from items import ITEMS, RARITY_COLOR, RARITY_NAME, pick_items
 from armor import ARMOR, ARMOR_COLOR, armor_mod, chest_pool, owns_armor
 from equip_menu import EquipMenu
 import graphics
+import puppet
 import sound
 
 MAX_ATTACKERS = 2       # enemies that may attack at the same moment, the rest circles around
@@ -697,6 +698,7 @@ class BaseLevel(EquipMenu):
         self.blood.update()
         for e in self.enemies + ([self.boss] if self.boss else []):
             e.jolt.update()
+            e.animate()
         self.corpses = [c for c in self.corpses if c.update(self.is_blocked)]
         self._check_room_clear()
         self._check_door_transition()
@@ -1237,7 +1239,10 @@ class BaseLevel(EquipMenu):
     #  DRAWING
     # ═════════════════════════════════════════════════════════════════════════
 
+    load = 0.0              # milliseconds the last picture took
+
     def _draw(self):
+        start  = time.perf_counter()
         ox, oy = self.shake.update()
         zoom   = self.cam_zoom
         cam_x  = int(self.cam_x) + ox
@@ -1252,6 +1257,7 @@ class BaseLevel(EquipMenu):
             pygame.transform.scale(self.zoom_surf.subsurface(middle), (SCREEN_W, SCREEN_H), self.screen)
         else:
             self._draw_world(self.screen, cam_x, cam_y)
+        self.load = (time.perf_counter() - start) * 1000
 
         self._draw_hud()
         self._draw_minimap()
@@ -1283,6 +1289,8 @@ class BaseLevel(EquipMenu):
         if self.boss:
             self.boss.draw_ground_effects(surface, cam_x, cam_y)
 
+        near = pygame.Rect(cam_x, cam_y, *surface.get_size()).inflate(180, 180)
+        puppet.plan([e.body for e in self.enemies + [self.boss] * bool(self.boss) + self.corpses if near.collidepoint(e.x, e.y)], self.load)
         # Sorted by depth: whoever stands lower on screen is in front
         queue = self._tall_objects(surface, cam_x, cam_y)
         for e in self.enemies + ([self.boss] if self.boss else []):

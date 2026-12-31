@@ -10,6 +10,7 @@ from art_render import ball, rotate, cone
 
 class Pose:
     """Works out where every body part is in one frame."""
+    flow = None                 # an enemy that lives: how its cloth hangs (behind, aside, wind)
     def __init__(self, step=None, breath=0., lean=0., hand=None, twist=0., fall=0., hands=None, crouch=0., both=False,
                  feet=None, rise=0., to=None, t=0., gait=None):
         """step: walk phase 0..1 | hand: sword angle in degrees | hands: fixed spot (right, left)
@@ -152,11 +153,12 @@ def plate_armor(p):
 # ---------------------------------------------------------------- cloak
 def _cloth(p, color, hem, clasp, flare=1.65):
     """Strips of cloth from shoulder to hem that trail behind when moving."""
+    behind, aside, wind = p.flow or (p.lean, 0, 0)
     q = [cone(p.pt(-1.6, -4.8, 20.2), p.pt(-1.6, 4.8, 20.2), 2.7, 2.7, color)]
     for i, z in enumerate(hem):
         y = -5.4 + i * 10.8 / (len(hem) - 1); curve = 1.6 * (1 - (y / 5.4) ** 2)
         a = p.pt(-2.6 - curve, y, 19.4)
-        b = p.pt(-4.4 - curve - p.lean * 7 - p.sway * (1 + .4 * math.sin(i)), y * flare, z + p.lean * 3)
+        b = p.pt(-4.4 - curve - behind * 7 - p.sway * (1 + .4 * math.sin(i)) - math.sin(wind - i * 1.1) * .8 * abs(behind), y * flare - aside * 5, z + behind * 3)
         q.append(cone(a, b, 1.5, 1.7, color))
     return q + [ball(p.pt(4.4, s * 2.4, 19.8), 1, clasp) for s in (-1, 1)]
 

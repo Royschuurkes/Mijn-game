@@ -8,7 +8,6 @@ import pygame
 
 import art_render
 import character
-import enemy_art
 from constants import SCREEN_H, SCREEN_W, TILE
 
 SPRITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sprites")
@@ -25,7 +24,7 @@ WHITE_FLASH  = (150, 150, 150)
 _sheets, _cache = {}, {}
 
 
-# ── Sheets and frames ────────────────────────────────────────────────────────
+# ── Pictures ────────────────────────────────────────────────────────
 
 def _sheet(name):
     if name not in _sheets:
@@ -33,31 +32,7 @@ def _sheet(name):
     return _sheets[name]
 
 
-def frame(who, anim, i, fx, fy):
-    """One scaled frame of a character, facing direction (fx, fy)."""
-    sheet = _sheet(f"{who}_{anim}")
-    n   = art_render.DIRS
-    d   = round(math.atan2(fy, fx) / (2 * math.pi) * n) % n
-    f   = sheet.get_height() // n           # big creatures have bigger frames
-    key = (who, anim, int(i) % (sheet.get_width() // f), d)
-    if key not in _cache:
-        part = sheet.subsurface((key[2] * f, d * f, f, f))
-        _cache[key] = pygame.transform.scale(part, (f * SCALE, f * SCALE))
-    return _cache[key]
-
-
 # ── Characters and weapons ───────────────────────────────────────────────────
-
-def frame_count(who, anim):
-    sheet = _sheet(f"{who}_{anim}")
-    return sheet.get_width() * art_render.DIRS // sheet.get_height()
-
-
-def preload(who):
-    """Load every sheet of an enemy, so its first attack does not stutter."""
-    for anim in enemy_art.ENEMIES[who][1]:
-        _sheet(f"{who}_{anim}")
-
 
 def bend_at(height):
     """How much of a jolt you see at this height above the ground: the feet stay, the head goes along."""
@@ -90,23 +65,6 @@ def draw_ghost(surface, img, sx, sy, alpha, dark=False):
     img.fill((34, 14, 66) if dark else (90, 130, 200), special_flags=pygame.BLEND_RGB_ADD)
     img.set_alpha(alpha)
     draw_sprite(surface, img, int(sx), int(sy))
-
-
-def hand(who, anim, i, fx, fy, side, scale_x=1.0, scale_y=1.0):
-    """Where a hand is on screen in this sprite frame, relative to the entity: (x, y, depth).
-    side 1 = right, -1 = left. depth below 0: on the far side of the body."""
-    anims = enemy_art.ENEMIES[who][1]
-    i     = int(i) % len(anims[anim])
-    n     = art_render.DIRS
-    d     = round(math.atan2(fy, fx) / math.tau * n) % n
-    key   = ("hand", who, anim, i, d, side)
-    if key not in _cache:
-        pose    = character.Pose(**{k: v for k, v in anims[anim][i].items() if k != "bow"})
-        x, y, z = (v * (1.2 if who == "warden" else 1.0) for v in pose.hand[side])
-        x, y    = art_render.rotate(x, y, d * math.tau / n)
-        _cache[key] = (x * SCALE, (y * art_render.SP - z * art_render.CP) * SCALE, y)
-    x, y, depth = _cache[key]
-    return x * (1 + (scale_x - 1) * SQUASH), FEET + y * (1 + (scale_y - 1) * SQUASH), depth
 
 
 def blade_tip(grip, yaw, pitch, length, even=0.0):
@@ -479,8 +437,9 @@ class Corpse:
     """A defeated enemy: falls over, stays for a while and fades away. Only for show."""
     STAY, FADE = 420, 60                                    # frames
 
-    def __init__(self, who, x, y, fx, fy, push=(0, 0), sword=None, stays=False, jolt=None):
-        self.who, self.x, self.y, self.fx, self.fy = who, x, y, fx, fy
+    def __init__(self, body, x, y, fx, fy, push=(0, 0), sword=None, stays=False, jolt=None):
+        self.body, self.who = body, body.who                # goes on living in puppet.py, until it lies still
+        self.x, self.y, self.fx, self.fy = x, y, fx, fy
         self.push  = push
         self.sword = sword                                  # None, "light" or "heavy"
         self.stays = stays
@@ -494,12 +453,13 @@ class Corpse:
             self.x, self.y = nx, ny
         self.push = (self.push[0] * 0.85, self.push[1] * 0.85)
         if self.jolt: self.jolt.update()
+        fall = self.tick / (9 if self.who == "bear" else 4)
+        if fall < 9: self.body.update(self.x, self.y, self.body.angle, "death", fall)
         return self.stays or self.tick < self.STAY + self.FADE
 
     def draw(self, surface, cam_x, cam_y):
         sx, sy = int(self.x - cam_x), int(self.y - cam_y)
-        speed  = 9 if self.who == "bear" else 4
-        img    = frame(self.who, "death", min(frame_count(self.who, "death") - 1, self.tick // speed), self.fx, self.fy)
+        img    = self.body.picture()
         fade   = 1.0 if self.stays else min(1.0, (self.STAY + self.FADE - self.tick) / self.FADE)
         self._draw_pool(surface, sx, sy, fade)
         if self.tick < 5:
@@ -593,16 +553,25 @@ def _light_disc(r, color):
     return _cache[key]
 
 
+def draw_snore(surface, x, y):
+    if "snore" not in _cache:
+        _cache["snore"] = pygame.font.Font(None, 22).render("z z z", True, (160, 185, 255))
+    surface.blit(_cache["snore"], (x - _cache["snore"].get_width() // 2, y))
+
+
 def draw_night(surface, cam_x, cam_y, tick, lights):
     """Darken the world and add warm light. lights = [(x, y, (radius, color))]."""
-    dark    = pygame.Surface((SCREEN_W // 4, SCREEN_H // 4))
+    if "night" not in _cache:                               # one big surface for every frame: making a new one is slow
+        _cache["night"] = pygame.Surface((SCREEN_W // 4, SCREEN_H // 4)).convert(), pygame.Surface((SCREEN_W, SCREEN_H)).convert()
+    dark, big = _cache["night"]
     dark.fill(NIGHT)
     flicker = int(math.sin(tick * 0.09) * 1.5 + math.sin(tick * 0.23))
     for x, y, (r, color) in lights:
         r += flicker
         dark.blit(_light_disc(r, color), ((x - cam_x) // 4 - r, (y - cam_y) // 4 - r),
                   special_flags=pygame.BLEND_RGB_ADD)
-    surface.blit(pygame.transform.scale(dark, (SCREEN_W, SCREEN_H)), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+    pygame.transform.scale(dark, (SCREEN_W, SCREEN_H), big)
+    surface.blit(big, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
 
 
 def draw_fireflies(surface, cam_x, cam_y, tick, map_w, map_h):
