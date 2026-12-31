@@ -7,6 +7,7 @@ from stance import Stance, reaction, REACTIONS, UNSHAKEABLE, BROKEN_DAMAGE, BROK
 from enemy_defs import get_enemy
 from boss_defs import get_boss
 from armor import armor_mod, armor_add
+from character import COILS, SLASH
 import graphics
 import sound
 
@@ -42,7 +43,13 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
-SIDE = {"sweep_right": 1, "spin": 1, "sweep_left": -1}     # which way the blade travels
+SIDE = {"sweep_right": 1, "spin": 1, "sweep_left": -1, "rise": -1, "cut": 1}     # which way the blade travels
+TILT = {"rise": 1, "cut": -1}                               # diagonal: the blade climbs or falls along the way
+
+
+def power_ease(t):
+    """A blow with weight: it has to get going, then whips through and is still moving at the end."""
+    return t * (0.2 + t * (2.1 - 1.3 * t))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -61,7 +68,7 @@ class Player:
     PARRY_RETRY   = 26      # frames before another parry: mashing does not work
     COIL          = 25      # degrees the blade is drawn back further during a windup
     FOLLOW        = 9       # frames a swing runs on after it can no longer hit, only for show
-    FOLLOW_ARC    = 32      # ... and how many degrees further
+    FOLLOW_ARC    = 42      # ... and how many degrees further
     SETTLE        = 8       # frames to come back to rest after that
     AIM_CONE      = 45      # your step adapts to enemies this many degrees around your aim
 
@@ -112,6 +119,7 @@ class Player:
         self.move_age     = 99              # frames since the swing started
         self.recover      = 0               # frames until the next move can start
         self.step_in      = 0.0             # forward speed of the current swing
+        self.chained      = False           # this move follows straight on another one
         self.arc_from     = 0.0             # angle where the current sweep started
         self.targets      = []              # everything you can hit, set by the level
         self.blade        = [18.0, -38.0]   # angle and pitch the weapon is shown at
@@ -120,6 +128,7 @@ class Player:
         self.turns        = 1               # whirlwind: how many, and which one we are in
         self._turn        = 0
         self.landed       = False           # an earthquake just landed, the level shows it
+        self.slammed      = False           # an overhead blow just hit the ground
         self.leap_dx      = 0.0
         self.leap_dy      = 0.0
 
@@ -184,7 +193,8 @@ class Player:
 
     def _is_finisher(self):
         """The big blows: end of the combo, charged and special attacks."""
-        return self.kind != "combo" or self.combo_step >= len(self._weapon()["combo"])
+        steps = len(self._weapon()["combo"])
+        return self.kind != "combo" or (steps > 1 and self.combo_step >= steps)
 
     def has_item(self, key):
         return key in self.save.get("items", [])
@@ -214,6 +224,7 @@ class Player:
 
     def _begin(self, move, kind, step=0, power=0.0):
         """Start a move: straight into the swing, or first its windup."""
+        self.chained = self._follow_age() < self.FOLLOW + self.SETTLE       # straight out of another blow
         flowing = SIDE.get(move["anim"], 0) * self._side() < 0 and self._follow_age() < self.FOLLOW + 4
         start   = self._follow_angle() if flowing else move.get("arc", 0) / 2
         self.move, self.kind, self.power = move, kind, power
@@ -221,7 +232,9 @@ class Player:
         self.charging   = 0
         self.windup     = move.get("windup", 0)
         # A sweep starts where the previous one ended, or where the windup drew the blade back to
-        self.arc_from   = move["arc"] / 2 + self.COIL if self.windup else start
+        self.arc_from   = move["arc"] / 2 + move.get("coil", self.COIL) if self.windup else start
+        if self.windup and move["anim"] == "thrust":
+            self.step_in = self.SWAY_BACK           # leans back, then throws himself forward
         if self.windup:
             self.combo_keep = self.COMBO_KEEP
             if kind != "combo" or self._is_finisher():
@@ -260,8 +273,9 @@ class Player:
         if self.kind != "combo" or self._weapon()["impact"] >= 3:
             sound.play("swing_heavy")
         else:
-            sound.play("swing_light" if self._weapon()["class"] == "light" else "swing")
+            sound.play(m["anim"] if m["anim"] in ("thrust", "stab") else "swing")
 
+    SWAY_BACK = -1.6        # speed of the small step back before a thrust
     STEP_DRAG = 0.78        # how much speed of a step is left every frame
 
     def _step_length(self, m):
@@ -520,6 +534,7 @@ class Player:
         elif self.swing_timer > 0:
             self.swing_timer -= 1
             if self.swing_timer == self.swing_total // 2 and self.move["anim"] == "overhead":
+                self.slammed = True
                 sound.play("slam")
             if self.swing_timer == 0 and self.move["anim"] == "leap":
                 self.scale_x, self.scale_y = 1.6, 0.5
@@ -589,7 +604,7 @@ class Player:
         if m["anim"] == "spin":
             return fh + 360 * self.turns * prog + lerp(-self.SPIN_FROM, 60, prog), prog
         if m["anim"] in SIDE:
-            travelled = swing_ease(prog)
+            travelled = (power_ease if m["anim"] in TILT else swing_ease)(prog)
             return fh + self._side() * lerp(-self.arc_from, m["arc"] / 2, travelled), travelled
         return fh, ease_in_out(prog)
 
@@ -598,6 +613,16 @@ class Player:
     def _side(self):
         """1: the blade goes left to right, -1: right to left, 0: not a sweep."""
         return SIDE.get(self.move["anim"], 0) if self.move else 0
+
+    def _pitch(self, rel):
+        """How steep the blade stands during a sweep, at an angle relative to where he faces."""
+        return 12 + 42 * TILT[self.move["anim"]] * self._side() * rel / 90 if self.move["anim"] in TILT else 0
+
+    def _sheet(self):
+        """Animation of the current sweep."""
+        if self.move["anim"] in TILT:
+            return self.move["anim"]
+        return "slashl" if self._side() < 0 else "slashr2" if self._weapon().get("two_handed") else "slashr"
 
     def _follow_age(self):
         """Frames since the last swing ended, 99 when there was none."""
@@ -696,9 +721,9 @@ class Player:
         step   = int(self.walker.phase)
         moving = math.hypot(self.move_dx, self.move_dy) > 0.1
         two    = self._weapon().get("two_handed", False)
-        slash  = "slashl" if self._side() < 0 else "slashr2" if two else "slashr"
         fx, fy = self.fx, self.fy
         m      = self.move
+        slash  = self._sheet() if m else None
         anim   = m["anim"] if m else None
         after  = self._follow_age()
         follow = 6 if moving else self.FOLLOW
@@ -722,38 +747,46 @@ class Player:
         if state == "hurt":   return "hurt", 0, fx, fy, 70, -25 if self.stunned else 20, False
         if state == "dash":   return "dash", t // 5, fx, fy, 165, 5, False
         if state == "smash":  return "smash", 0, fx, fy, 0, -12, True
-        if state == "lunge":  return ("slashr2", 6, fx, fy, 0, 0, False) if two else ("thrust", 4, fx, fy, 0, 0, False)
+        if state == "lunge":  return ("slashr2", 6, fx, fy, 0, 0, False) if two else ("thrust", COILS["thrust"] + 2, fx, fy, 0, 0, False)
         if state == "block":  return "block", 1 + step % 8 if moving else 0, fx, fy, -80, 38, False
         if state == "windup":
             shake = math.sin(self.tick * 1.9) * 4 if self.charging and self.charging >= m["charge"] else 0
             if anim in ("overhead", "leap"): return "chop", min(1, t // 3), fx, fy, shake, 132, False
-            if anim == "thrust":             return "thrust", min(1, t // 3), fx, fy, 0, 0, False
-            back = -self._side() * (self.SPIN_FROM if anim == "spin" else m["arc"] / 2 + self.COIL)
-            return slash, graphics.slash_frame(back * min(1, (t + 2) / 4), self._side()), fx, fy, back + shake, 0, False
+            if anim in COILS:                        # straight out of another blow he skips the first frame
+                return anim, min(COILS[anim] - 1, t // 3 + (self.chained and t > 0)), fx, fy, 0, 0, False
+            back = -self._side() * (self.SPIN_FROM if anim == "spin" else self.arc_from)
+            if anim in TILT:
+                index = graphics.slash_frame(back, self._side()) if self.chained or t > 1 else SLASH + 2
+            else:
+                index = graphics.slash_frame(back * min(1, (t + 2) / 4), self._side())
+            return slash, index, fx, fy, back + shake, self._pitch(back), False
         if state == "swing":
             head, prog = self._heading()
             if anim in ("overhead", "leap"):         # an overhead blow lands halfway, a leap at the very end
                 down = min(1.0, prog * 2) if anim == "overhead" else max(0.0, prog - 0.7) / 0.3
                 index = 1 if down < 0.2 else 2 if down < 0.55 else 3 if down < 0.95 else 4
                 return "chop", index, fx, fy, 0, lerp(132, -8, down ** 1.5), True
-            if anim == "thrust":
-                return "thrust", 2 + min(2, int(prog * 7)), fx, fy, 0, 0, True
+            if anim in COILS:
+                return anim, COILS[anim] + min(2, int(prog * 7)), fx, fy, 0, 0, True
             if anim == "spin":                       # the whole body turns along
                 rel  = lerp(-self.SPIN_FROM, 60, prog)
                 turn = math.radians(head - rel)
                 return slash, graphics.slash_frame(rel, 1), math.cos(turn), math.sin(turn), rel, 0, True
             rel = head - math.degrees(math.atan2(fy, fx))
-            return slash, graphics.slash_frame(rel, self._side()), fx, fy, rel, 0, True
+            return slash, graphics.slash_frame(rel, self._side()), fx, fy, rel, self._pitch(rel), True
         if state == "follow":
             if self._side():
                 rel = self._side() * self._follow_angle()
-                return slash, graphics.slash_frame(rel, self._side()), fx, fy, rel, 0, True
-            return ("thrust", 4, fx, fy, 0, 0, True) if anim == "thrust" else ("chop", 4, fx, fy, 0, -8, True)
+                return slash, graphics.slash_frame(rel, self._side()), fx, fy, rel, self._pitch(rel), True
+            if anim == "stab":                       # out and straight back again
+                return "stab", COILS[anim] + (2 if after < 2 else 1 if after < 4 else 0), fx, fy, 0, 0, True
+            return ("thrust", COILS[anim] + 2, fx, fy, 0, 0, True) if anim == "thrust" else ("chop", 4, fx, fy, 0, -8, True)
         # Carried at rest: a big weapon over the shoulder, a small one low at your side
         rest = (5, 122) if two else (18, -38)
         if state == "settle":
-            sheet = slash if self._side() else "thrust" if anim == "thrust" else "chop"
-            return (sheet, graphics.frame_count("player", sheet) - 2 + (after - follow) * 2 // self.SETTLE, fx, fy, *rest, False)
+            sheet = slash if self._side() else anim if anim in COILS else "chop"
+            first = SLASH if self._side() else graphics.frame_count("player", sheet) - 2
+            return (sheet, first + (after - follow) * 2 // self.SETTLE, fx, fy, *rest, False)
         return (state, step if state == "walk" else t // 14, fx, fy, *rest, False)
 
     def draw(self, surface, cam_x, cam_y):
@@ -826,13 +859,29 @@ class Player:
         if self._side():
             back  = self.SPIN_FROM if m["anim"] == "spin" else self.arc_from
             start = head - self._side() * min(130, back + m["arc"] / 2) * fade if not self.swing_timer else fh - self._side() * back
-            graphics.draw_slash(surface, sx, sy, start, head, length, fade, heavy=heavy)
-        elif m["anim"] == "thrust" and self.swing_timer:
+            if m["anim"] == "spin":
+                graphics.draw_slash(surface, sx, sy, start, head, length, fade, heavy=heavy)
+            else:
+                graphics.draw_ribbon(surface, self._blade_path(sx, sy, start - fh, head - fh), fade, heavy)
+        elif m["anim"] in COILS and self.swing_timer:
             graphics.draw_stab(surface, sx, sy, self.fx, self.fy, length, prog)
         elif m["anim"] == "overhead" and 0.5 <= prog and self.swing_timer:
             bx, by = self.blast_spot()
             graphics.draw_shockwave(surface, int(sx + bx - self.x), int(sy + by - self.y),
                                     m["blast"] * min(1.0, 0.5 + (prog - 0.5) * 2), int(230 * (1.2 - prog)))
+
+    def _blade_path(self, sx, sy, start, end):
+        """(hand, tip) of the weapon at 15 moments of the sweep between two angles: the streak follows it exactly."""
+        path = []
+        fh   = math.degrees(math.atan2(self.fy, self.fx))
+        start = end - max(-150, min(150, end - start))
+        for i in range(15):
+            rel  = lerp(start, end, i / 14)
+            spot = graphics.slash_spot(rel, self._side())
+            a, b = (graphics.hand("player", self._sheet(), n, self.fx, self.fy, 1) for n in (int(spot), min(SLASH - 1, int(spot) + 1)))
+            grip = (sx + lerp(a[0], b[0], spot % 1), sy + lerp(a[1], b[1], spot % 1))
+            path.append((grip, graphics.blade_tip(grip, fh + rel, self._pitch(rel), self._weapon()["length"])))
+        return path
 
     def draw_status(self, surface, cam_x, cam_y):
         """Dodge slots and stance, right under your feet where you are looking anyway."""
@@ -957,6 +1006,11 @@ class Enemy:
 
     def _calm_down(self):
         self.pressure = self.pressure_wait = self.defiant = 0
+
+    @property
+    def flying(self):
+        """Launched by a heavy blow and still fast enough to do damage."""
+        return self.last_reaction == "launch" and self.flinch_timer > 0 and math.hypot(self.flinch_dx, self.flinch_dy) > 4
 
     def _under_pressure(self, weight):
         """Another blow that held this enemy. A hitch weighs less than a real stagger."""

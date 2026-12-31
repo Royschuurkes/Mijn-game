@@ -158,6 +158,36 @@ HANDS_BACK = ((-4.5, 6, 15), (-5.5, -6, 16))
 SLASH = 13                                    # frames of a slash; two more bring him back to rest
 def _settle(pose): return [dict(pose, to={}, t=t) for t in (.35, .7)]
 
+def _between(keys, u):
+    """Pose at moment u (0..1), flowing through evenly spaced key poses. Each key is a row of numbers:
+    right hand x, y, z | left hand x, y, z | twist | lean | crouch | right foot | left foot"""
+    x = u * (len(keys) - 1); i = min(int(x), len(keys) - 2); t = x - i
+    k = lambda j: np.array(keys[max(0, min(len(keys) - 1, j))], float)
+    a, b, c, d = k(i - 1), k(i), k(i + 1), k(i + 2)      # a curve through the keys, so nothing jerks
+    v = b + .5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+    hand = lambda x, y, z: (*rotate(x, y, -v[6]), z)     # keys say where a hand is, however far he turned
+    lift = 2.6 * math.sin(u * math.pi)
+    return dict(hands=(hand(*v[:3]), hand(*v[3:6])), twist=v[6], lean=v[7], crouch=v[8],
+                feet={1: (v[9], lift * (keys[-1][9] > keys[0][9])), -1: (v[10], lift * (keys[-1][10] > keys[0][10]))})
+
+def diagonal(keys):
+    """A sword blow from the legs up. Same frames as slash(), plus one between rest and the windup."""
+    frames = [_between(keys, i / (SLASH - 1)) for i in range(SLASH)]
+    return frames + _settle(frames[-2]) + [dict(frames[1], to={}, t=.5)]
+
+# From the right hip, turned away and deep in the knees, up over the left shoulder
+RISE = [(-6, 7, 9,       6, -3, 16,     1.05, .2, 3.6,  -6, 4.5),
+        (3, 9.5, 9.5,    5, -5, 15,     .75, .55, 3.6,  -3, 3),
+        (10.4, 1.5, 14,  0, -7.6, 13,   -.05, .75, 2.2,  2, 0),
+        (6, -7, 21.5,   -4, -7.5, 12,   -.75, .4, .6,    6, -3),
+        (-2, -7, 27,    -6, -5.5, 12,  -1.1, -.05, 0,    7.5, -5.5)]
+# ... and from there all his weight down again, to the right
+CUT = [(-3, -6, 28,      1, -8, 17,    -1.15, -.25, .2,  6, -6),
+       (5.5, -6.5, 25,   3, -7, 16,    -.7, .3, .4,     4, -2),
+       (10.6, .5, 16,    0, -7.6, 14,   .05, .95, 2.6,  0, 3),
+       (6, 8.5, 9.5,    -4, -7, 15,     .75, 1, 4.2,   -4, 7),
+       (-3, 9.5, 8,     -5, -6, 17,     1.1, .7, 4.6,  -6, 8)]
+
 def slash(d, both=False):
     """The whole body behind one sweep of the blade, from -120 to 120 degrees (d = -1: the other way).
     He steps out, sinks into it halfway and turns through."""
@@ -168,10 +198,17 @@ def slash(d, both=False):
                            feet={d: (-5 + 11.5 * u, 2.6 * peak), -d: (4.5 - 10 * u, 0)}))
     return frames + _settle(frames[-2])
 
-# Two frames to coil, then the blow itself (the last frame is held), then back to rest
-_COIL = dict(hands=((-5, 6, 16.5), (6, -4.5, 16)), twist=.6, crouch=2, lean=-.15, feet={1: (-5, 0), -1: (3.5, 0)})
+# Stabs: coil frames, then three frames of the blow itself (the last one is held), then back to rest
+COILS  = {"thrust": 3, "stab": 2}
+_COIL  = dict(hands=((-5, 6, 16.5), (6, -4.5, 16)), twist=.7, crouch=1.6, lean=-.3, feet={1: (-5, 0), -1: (3.5, 0)})
+_DEEP  = dict(hands=((-7.5, 5.5, 17), (7.5, -3.5, 17)), twist=.95, crouch=2.6, lean=-.65, feet={1: (-7, 0), -1: (4.5, 0)})
 _LUNGE = dict(hands=((7.6, 5.6, 16.5), (-3, -8, 14)), twist=-.5, crouch=2.6, lean=.8, feet={1: (8, 0), -1: (-7, 0)})
-THRUST = [dict(_COIL, to={}, t=.45), _COIL, dict(_COIL, to=_LUNGE, t=.5), dict(_COIL, to=_LUNGE, t=.85), _LUNGE] + _settle(_LUNGE)
+def _stab(coil, end): return [dict(coil, to=end, t=.5), dict(coil, to=end, t=.85), end] + _settle(end)
+THRUST = [dict(_COIL, to={}, t=.45), _COIL, _DEEP] + _stab(_DEEP, _LUNGE)
+# Dagger: short and from the shoulder, the feet hardly move so it can go on and on
+_READY = dict(hands=((-3.4, 6.6, 15.5), (5.5, -4.5, 16.5)), twist=.55, crouch=1.4, lean=.1, feet={1: (1, 0), -1: (-3, 0)})
+_JAB   = dict(hands=((8, 4.6, 17), (-1.5, -7.6, 14.5)), twist=-.5, crouch=2.2, lean=.65, feet={1: (6, 0), -1: (-5.5, 0)})
+STAB   = [dict(_READY, to={}, t=.45), _READY] + _stab(_READY, _JAB)
 _LAND = dict(hands=((8, 1, 10.5), (5.4, .4, 12.4)), crouch=3.6, lean=1, feet={1: (7, 0), -1: (-6, 0)})
 CHOP = [dict(hands=((1, 4.4, 23), (2.4, 1.6, 21)), twist=.3, crouch=.8, feet={1: (-3, 0), -1: (3, 0)}),
         dict(hands=((-3.4, 3.4, 27.5), (-1.2, 1.4, 26)), twist=.35, crouch=1.6, lean=-.3, feet={1: (-5, 0), -1: (4, 0)}),
@@ -182,6 +219,7 @@ ANIMS = {
     "idle":  [dict(breath=a) for a in (0, .4, .8, .4)],
     "walk":  [dict(step=i / 8, lean=.25) for i in range(8)],
     "slashr": slash(1), "slashl": slash(-1), "slashr2": slash(1, both=True), "thrust": THRUST, "chop": CHOP,
+    "rise": diagonal(RISE), "cut": diagonal(CUT), "stab": STAB,
     "dash":  [dict(step=.2, lean=1.1, hands=HANDS_BACK), dict(step=.3, lean=1.3, hands=HANDS_BACK)],
     "hurt":  [dict(lean=-.6, breath=-.6, hands=((2.5, 8, 18), (3, -8, 18)))],
     # first frame stands still, the rest walks with the weapon raised

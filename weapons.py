@@ -19,12 +19,15 @@
 #   special - move for right + left
 #
 # Per move:
-#   anim         - "sweep_right", "sweep_left", "thrust", "overhead", "spin" (whirlwind), "leap"
+#   anim         - "sweep_right", "sweep_left": level, across the body
+#                  "rise" (right hip to over the left shoulder), "cut" (from there down to the right)
+#                  "thrust" (leans back first), "stab" (short, keeps going), "overhead", "spin", "leap"
 #   windup       - frames before the swing starts
 #   swing_frames - how long the swing lasts
 #   cooldown     - combo step: frames from the start of the swing until the next one can start
 #                  finisher, charged, special: frames after the swing ends
 #   arc          - angle the blade travels
+#   coil         - degrees the blade is drawn back beyond that during the windup
 #   tolerance    - how many degrees next to the blade still count as a hit
 #   damage_mult, stance_mult - multipliers on the weapon's damage and stance
 #   impact_bonus - added to the weapon's impact
@@ -48,15 +51,15 @@ WEAPONS = {
         "dash_damage": 1.3,
         "block": {"reduction": 0.55, "stance_cost": 1.2, "parry": 10, "stagger": 50},
         "combo": [
-            {"anim": "sweep_right", "windup": 3, "swing_frames": 9, "cooldown": 14,
-             "arc": 125, "tolerance": 40, "damage_mult": 1.0,
-             "hitstop": 2, "shake_strength": 5, "shake_duration": 8,
+            {"anim": "rise", "windup": 5, "swing_frames": 9, "cooldown": 12,
+             "arc": 125, "coil": 45, "tolerance": 40, "damage_mult": 1.0,
+             "hitstop": 4, "shake_strength": 6, "shake_duration": 9,
              "hit_squash": (1.5, 0.55)},
-            {"anim": "sweep_left", "swing_frames": 9, "cooldown": 14,
-             "arc": 125, "tolerance": 40, "damage_mult": 1.0,
-             "hitstop": 2, "shake_strength": 5, "shake_duration": 8,
-             "hit_squash": (1.5, 0.55)},
-            {"anim": "thrust", "windup": 8, "swing_frames": 10, "cooldown": 11,
+            {"anim": "cut", "windup": 4, "swing_frames": 9, "cooldown": 12,
+             "arc": 125, "coil": 45, "tolerance": 40, "damage_mult": 1.15,
+             "hitstop": 5, "shake_strength": 7, "shake_duration": 10,
+             "hit_squash": (1.7, 0.45)},
+            {"anim": "thrust", "windup": 10, "swing_frames": 10, "cooldown": 11,
              "arc": 0, "tolerance": 28, "damage_mult": 2.2, "stance_mult": 1.6, "impact_bonus": 1,
              "step": 44, "reach": 6, "commit": 5,
              "hitstop": 5, "shake_strength": 10, "shake_duration": 14,
@@ -100,13 +103,9 @@ WEAPONS = {
         "dash_damage": 1.2,
         "block": {"reduction": 0.25, "stance_cost": 1.8, "parry": 0, "stagger": 0},
         "combo": [
-            {"anim": "sweep_right", "swing_frames": 6, "cooldown": 9,
-             "arc": 90, "tolerance": 40, "damage_mult": 1.0,
-             "hitstop": 1, "shake_strength": 2, "shake_duration": 5,
-             "hit_squash": (1.3, 0.7)},
-            {"anim": "sweep_left", "swing_frames": 6, "cooldown": 9,
-             "arc": 90, "tolerance": 40, "damage_mult": 1.0,
-             "hitstop": 1, "shake_strength": 2, "shake_duration": 5,
+            {"anim": "stab", "windup": 3, "swing_frames": 5, "cooldown": 8,   # one stab, as often as you like
+             "arc": 0, "tolerance": 30, "damage_mult": 1.1, "reach": 6, "step": 16,
+             "hitstop": 2, "shake_strength": 3, "shake_duration": 5,
              "hit_squash": (1.3, 0.7)},
         ],
     },

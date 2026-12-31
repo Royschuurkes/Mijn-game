@@ -62,6 +62,36 @@ def _whoosh(rng, duration, low, high, peak=0.45, octaves=0.55):
     return out * hump
 
 
+def _flange(x, start, end, amount):
+    """Mix with a copy of itself that shifts from start to end milliseconds late: noise gets a steel edge."""
+    at = np.arange(len(x)) - np.linspace(start, end, len(x)) * SAMPLE_RATE / 1000
+    return x + amount * np.interp(at, np.arange(len(x)), x, left=0)
+
+
+def _blade(rng, duration, p, low, high, steel):
+    """A sharp edge through the air: a gust, a thin hiss on top, and steel that softly sings along."""
+    air  = _whoosh(rng, duration, low, high, 0.36) + 0.75 * _whoosh(rng, duration, high * 1.2, high * 3.2, 0.33, 0.4)
+    air  = _flange(air, 0.75 / p, 0.22 / p, 0.8)
+    ring = _ring(rng, duration * 1.8, 2650 * p, METAL[:5])
+    return _mix(air / np.abs(air).max(), steel * ring * np.minimum(1, _time(duration * 1.8)[:len(ring)] / 0.05))
+
+
+def _rip(rng, duration, high, low):
+    """Something is cut: a hard crack that tears down from high to low."""
+    t     = _time(duration)
+    pitch = np.log2(low) + (np.log2(high) - np.log2(low)) * np.exp(-t * 4 / duration)
+    out   = np.zeros(len(t))
+    for center in np.geomspace(low * 0.7, high * 1.5, 9):
+        out += _noise(rng, duration, center, 0.4)[:len(t)] * np.exp(-0.5 * ((np.log2(center) - pitch) / 0.6) ** 2)
+    return out / np.abs(out).max() * np.exp(-t * 4 / duration)
+
+
+def _squelch(rng, duration, center):
+    """Wet and torn, right after the edge."""
+    t = _time(duration)
+    return _noise(rng, duration, center, 0.6) * (0.55 + 0.45 * np.sin(2 * np.pi * 38 * t + rng.uniform(0, 6))) * np.exp(-t * 4 / duration)
+
+
 def _thud(duration, start, end, sharp=30):
     """Dull blow: a low tone that drops so quickly that you hear weight, not a note.
     The distortion adds overtones, otherwise small speakers would not play it at all."""
@@ -137,8 +167,9 @@ def _forest(x, amount):
 
 # ── The sounds. p = pitch of this variant, around 1.0 ────────────────────────
 
-def _swing_light(rng, p):   return _whoosh(rng, 0.15 / p, 700 * p, 2700 * p, 0.36)
-def _swing(rng, p):         return _whoosh(rng, 0.23 / p, 380 * p, 1500 * p, 0.36)
+def _swing(rng, p):         return _blade(rng, 0.24 / p, p, 420 * p, 1700 * p, 0.07)
+def _thrust(rng, p):        return _blade(rng, 0.19 / p, p, 600 * p, 2600 * p, 0.10)
+def _stab(rng, p):          return _blade(rng, 0.12 / p, p, 900 * p, 3000 * p, 0.04)
 def _swing_heavy(rng, p):
     return _mix(_whoosh(rng, 0.40 / p, 130 * p, 620 * p, 0.32), 0.5 * _whoosh(rng, 0.40 / p, 60 * p, 170 * p, 0.38))
 
@@ -147,12 +178,13 @@ def _dodge(rng, p):         # cloth and a scuff over the grass
 
 def _inhale(rng, p):        return _whoosh(rng, 0.34 / p, 420 * p, 1150 * p, 0.72, 0.4)
 
-def _hit_light(rng, p):
-    return _mix(0.7 * _thud(0.09, 230 * p, 95 * p), 0.7 * _burst(rng, 0.05, 1900 * p, 0.9), 0.3 * _crackle(rng, 0.09, 2400, 14))
+def _hit_blade(rng, p):     # a cut: the edge first, then the weight behind it, then what it did
+    return _mix(_rip(rng, 0.13, 6200 * p, 900 * p), 0.8 * _thud(0.15, 200 * p, 70 * p), (0.018, 0.7 * _squelch(rng, 0.17, 850 * p)),
+                (0.03, 0.35 * _crackle(rng, 0.12, 2300, 18)), 0.05 * _ring(rng, 0.3, 2400 * p, METAL[:4]))
 
-def _hit(rng, p):
-    return _mix(_thud(0.16, 190 * p, 62 * p), 0.8 * _burst(rng, 0.07, 750 * p, 1.0), 0.35 * _burst(rng, 0.03, 3600 * p, 0.7),
-                (0.012, 0.4 * _crackle(rng, 0.13, 1700, 22)))
+def _hit_stab(rng, p):      # shorter and deeper inside
+    return _mix(0.9 * _rip(rng, 0.06, 4600 * p, 1300 * p), 0.8 * _thud(0.10, 260 * p, 90 * p), (0.012, 0.9 * _squelch(rng, 0.13, 620 * p)),
+                (0.02, 0.3 * _crackle(rng, 0.09, 1900, 14)))
 
 def _hit_heavy(rng, p):
     return _mix(_thud(0.30, 170 * p, 48 * p, 22), 1.2 * _burst(rng, 0.15, 480 * p, 1.0), 0.6 * _burst(rng, 0.04, 2100 * p, 0.8),
@@ -204,13 +236,14 @@ def _level_up(rng, p):      return _tones((400, 500, 600, 800), 0.10, 0.02, 0.5)
 
 
 SOUNDS = {                  # name: (function, volume, echo, variants)
-    "swing_light":  (_swing_light,  0.34, 0.00, VARIANTS),
-    "swing":        (_swing,        0.46, 0.00, VARIANTS),
+    "stab":         (_stab,         0.34, 0.00, VARIANTS),
+    "swing":        (_swing,        0.50, 0.03, VARIANTS),
+    "thrust":       (_thrust,       0.55, 0.04, VARIANTS),
     "swing_heavy":  (_swing_heavy,  0.70, 0.06, VARIANTS),
     "dodge":        (_dodge,        0.38, 0.00, VARIANTS),
     "inhale":       (_inhale,       0.20, 0.00, VARIANTS),
-    "hit_light":    (_hit_light,    0.60, 0.06, VARIANTS),
-    "hit":          (_hit,          0.78, 0.08, VARIANTS),
+    "hit_stab":     (_hit_stab,     0.70, 0.05, VARIANTS),
+    "hit_blade":    (_hit_blade,    0.85, 0.07, VARIANTS),
     "hit_heavy":    (_hit_heavy,    0.95, 0.12, VARIANTS),
     "slam":         (_slam,         0.70, 0.12, VARIANTS),
     "quake":        (_quake,        1.00, 0.18, 2),

@@ -8,6 +8,11 @@ class ScreenShake:
     def __init__(self):
         self.timer    = 0
         self.strength = 0
+        self.kick_x = self.kick_y = 0.0
+
+    def kick(self, dx, dy, strength):
+        """Shove the camera along with a blow; it springs back by itself."""
+        self.kick_x, self.kick_y = -dx * strength, -dy * strength
 
     def start(self, strength=6, duration=12):
         if strength > self.strength:
@@ -15,6 +20,8 @@ class ScreenShake:
             self.timer    = duration
 
     def update(self):
+        kx, ky = int(self.kick_x), int(self.kick_y)
+        self.kick_x *= 0.72; self.kick_y *= 0.72
         if self.timer > 0:
             self.timer -= 1
             decay = self.timer / 12
@@ -22,8 +29,8 @@ class ScreenShake:
             oy = random.randint(-1, 1) * int(self.strength * decay)
             if self.timer == 0:
                 self.strength = 0
-            return ox, oy
-        return 0, 0
+            return ox + kx, oy + ky
+        return kx, ky
 
 
 # ── Freeze Frames ─────────────────────────────────────────────────────────────

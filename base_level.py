@@ -34,7 +34,6 @@ class BaseLevel(EquipMenu):
         self.god_mode  = False
         self.player    = None
         self.cam_zoom        = 1.0
-        self.cam_zoom_target = 1.0
         self.dream_touched   = False
         self.late_events     = []       # clicks and keys pressed during a freeze frame
         self._generate_floor(first=True)
@@ -126,13 +125,13 @@ class BaseLevel(EquipMenu):
         self.damage_numbers     = DamageNumberSystem()
         self.flash              = HitFlash()
         self.bursts             = []
+        self.scars              = []        # cracks in the ground
         self.dodge_trail_timer  = 0
         self.transition_timer   = 0
         self._pending_room      = None
         self.room_intro_timer   = 2 * FPS
         self.floor_portal_open  = False
         self.cam_zoom           = 1.0
-        self.cam_zoom_target    = 1.0
 
         self.level_mgr.room_type = room["type"]
 
@@ -689,6 +688,7 @@ class BaseLevel(EquipMenu):
         self._update_nearby_ground_item()
         self._update_dodge_trail()
         self._update_sword_hits()
+        self._flying_bodies()
         self._update_enemies(block)
         self._update_arrows(block)
         self._update_boss(block)
@@ -700,10 +700,9 @@ class BaseLevel(EquipMenu):
         self._check_item_pedestal()
         self._update_camera()
 
-        self.cam_zoom += (self.cam_zoom_target - self.cam_zoom) * 0.15
-        if abs(self.cam_zoom - 1.0) < 0.001:
-            self.cam_zoom        = 1.0
-            self.cam_zoom_target = 1.0
+        self.cam_zoom += (1.0 - self.cam_zoom) * 0.15
+        if self.cam_zoom - 1.0 < 0.004:
+            self.cam_zoom = 1.0
 
         if self.rest_message_timer > 0:
             self.rest_message_timer -= 1
@@ -721,7 +720,8 @@ class BaseLevel(EquipMenu):
                 self.particles.dodge_trail(sp.x, sp.y)
 
     def _camera_punch(self, strength=1.06):
-        self.cam_zoom_target = strength
+        """Jump a little closer, then glide back."""
+        self.cam_zoom = max(self.cam_zoom, strength)
 
     def _update_sword_hits(self):
         sp      = self.player
@@ -739,6 +739,9 @@ class BaseLevel(EquipMenu):
         if sp.landed:
             sp.landed = False
             self._quake(sp)
+        if sp.slammed:
+            sp.slammed = False
+            self._ground_breaks(*sp.blast_spot(), sp.move["blast"], 0.6 + sp.power * 0.4)
 
     def _land_hit(self, target, damage, nx, ny, data):
         """One blow lands on one target: damage, reaction, and everything you see and hear."""
@@ -767,12 +770,26 @@ class BaseLevel(EquipMenu):
             sound.play("armor_clank")
         else:
             self.particles.blood_splatter(target.x, target.y, angle)
-            sound.play(("hit_light", "hit", "hit_heavy")[max(0, min(2, impact - 1))])
+            blunt = sp._weapon()["class"] == "two-handed"
+            stab  = not swing or sp.move["anim"] in ("stab", "thrust")
+            if not blunt:
+                sound.play("hit_stab" if stab else "hit_blade")
+            if blunt or impact >= 3:
+                sound.play("hit_heavy")
         self.damage_numbers.add(target.x, target.y - 20, f"{int(damage)}!" if crit else damage,
                                 color_override=crit, override_color=(255, 160, 60))
 
         is_boss = target is self.boss
+        if dead:                            # the last blow counts double
+            hitstop += 3
         self.freeze.start(max(hitstop, 5) if is_boss else hitstop)
+        target.rattle = hitstop + 2
+        big = impact >= 3
+        cut = angle                         # the line follows the blade, not the push
+        if swing and sp._side():
+            cut = angle + sp._side() * (60 if sp.move["anim"] in ("rise", "cut") else 85)
+        self.bursts.append(graphics.Slice(target.x, target.y, cut, 58 if big else 26 if impact < 2 else 42, heavy=big))
+        self.shake.kick(nx, ny, 3 + 4 * impact if swing else 6)
         self.shake.start(data.get("shake_strength", 4), data.get("shake_duration", 8))
         if is_boss or (swing and sp._is_finisher()):
             self._camera_punch(1.06)
@@ -786,9 +803,49 @@ class BaseLevel(EquipMenu):
             if is_boss:
                 self.boss = None
 
+    def _ground_breaks(self, x, y, size, force):
+        """A heavy weapon hits the earth: cracks, flying clods and a shock."""
+        self.scars.append(graphics.Crack(x, y, size + 14))
+        self.bursts.append(graphics.Rubble(x, y, int(8 + 12 * force), 0.7 + 0.5 * force))
+        self.shake.start(int(8 + 7 * force), 14)
+
+    SLAM_DAMAGE = 12        # launched into a tree or into another enemy
+
+    def _flying_bodies(self):
+        """Who is launched does damage: against a tree, or to everyone in the way."""
+        for e in self.enemies:
+            if not e.flying:
+                continue
+            ahead = (e.x + e.flinch_dx * 1.5, e.y + e.flinch_dy * 1.5)
+            r     = e.radius
+            tree  = any(self.is_blocked(int((ahead[0] + ox) // TILE), int((ahead[1] + oy) // TILE))
+                        for ox in (-r, r) for oy in (-r, r))
+            other = next((o for o in self.enemies if o is not e and not o.flying and not o.hyper_armor
+                          and math.hypot(o.x - e.x, o.y - e.y) < e.radius + o.radius + 8), None)
+            if not tree and not other:
+                continue
+            nx, ny = normalize(e.flinch_dx, e.flinch_dy)
+            for v in (e, other):                        # both feel it, and both stop flying
+                if v and v.hp > 0:
+                    v.hp -= self.SLAM_DAMAGE
+                    v.hit_flash, v.rattle = 6, 6
+                    self.damage_numbers.add(v.x, v.y - 20, self.SLAM_DAMAGE)
+            if other:
+                other._cancel_attack()
+                other._push("stagger", nx, ny)
+                other.last_reaction = "stagger"
+            e.flinch_dx, e.flinch_dy = -nx * 1.5, -ny * 1.5
+            e.last_reaction = "slammed"
+            self.bursts.append(graphics.Slice(e.x, e.y, math.degrees(math.atan2(ny, nx)) + 90, 30, heavy=True))
+            self.bursts.append(graphics.Rubble(e.x, e.y, 6, 0.7))
+            self.freeze.start(4)
+            self.shake.start(7, 10)
+            sound.play("slam")
+
     def _quake(self, sp):
         """The two-handed leap comes down."""
         self.bursts.append(graphics.Quake(sp.x, sp.y, sp.move["blast"]))
+        self._ground_breaks(sp.x, sp.y, sp.move["blast"], 1.4)
         self.shake.start(16, 22)
         self._camera_punch(1.10)
         sound.play("quake")
@@ -828,6 +885,9 @@ class BaseLevel(EquipMenu):
             e.may_attack = e.attacking or sum(o.attacking for o in self.enemies) < MAX_ATTACKERS
             result = e.update(sp.x, sp.y, self.is_blocked, fh,
                               block, sp.flinch_cooldown)
+            if e.hp <= 0:                       # burned, or smashed into something
+                dead.append(e)
+                continue
             if result is None:
                 continue
             attack_type = result[0]
@@ -839,8 +899,6 @@ class BaseLevel(EquipMenu):
             elif attack_type == "arrow":
                 _, ax, ay, adx, ady, admg = result
                 self.arrows.append(Arrow(ax, ay, adx, ady, admg))
-            if e.hp <= 0:
-                dead.append(e)
         for e in dead:
             if e in self.enemies:
                 self._award_exp(e)
@@ -932,6 +990,7 @@ class BaseLevel(EquipMenu):
                 self.shake.start(16, 22)
                 self._camera_punch(1.12)
                 sound.play("quake")
+                self._ground_breaks(ax, ay, land_r, 1.4)
                 # Dust particles at landing
                 import effects as _fx
                 for _ in range(20):
@@ -1184,6 +1243,7 @@ class BaseLevel(EquipMenu):
         self._draw_ground_items(surface, cam_x, cam_y)
         self.particles.draw(surface, cam_x, cam_y)
 
+        self.scars = [c for c in self.scars if c.draw(surface, cam_x, cam_y)]
         for corpse in self.corpses:
             corpse.draw(surface, cam_x, cam_y)
         if self.boss:
@@ -1192,7 +1252,11 @@ class BaseLevel(EquipMenu):
         # Sorted by depth: whoever stands lower on screen is in front
         queue = self._tall_objects(surface, cam_x, cam_y)
         for e in self.enemies + ([self.boss] if self.boss else []):
-            queue.append((e.y + graphics.FEET, lambda e=e: e.draw(surface, cam_x, cam_y)))
+            shift = 0
+            if getattr(e, "rattle", 0) > 0:             # trembles under the blow, also while time stands still
+                e.rattle -= 1
+                shift = (3 if e.rattle % 2 else -3)
+            queue.append((e.y + graphics.FEET, lambda e=e, shift=shift: e.draw(surface, cam_x + shift, cam_y)))
         queue.append((sp.y + graphics.FEET, lambda: sp.draw(surface, cam_x, cam_y)))
         for _, draw in sorted(queue, key=lambda q: q[0]):
             draw()
