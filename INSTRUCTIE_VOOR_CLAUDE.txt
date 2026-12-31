@@ -365,6 +365,15 @@ Remaining Phase 4 work:
 
 WHERE WE LEFT OFF (31 December 2026, branch nieuwe-art)
 
+START HERE NEXT TIME
+- Last finished: combat round 3, bows and magic. Roy's first reaction: "Heel vet". No list of changes yet:
+  ask which moves or sounds he wants different after playing (python main.py --lab)
+- Next step, on Roy's go: balance and difficulty. Shield + longsword walks over a whole room. After that the
+  numbered list below, from "Start with nothing"
+- Tests: python tests/run_all.py (no window, savegame stays untouched). Add a test for every new move.
+  tests/film_*.py make pictures of moves: look at them before you call an animation done
+- Open question to Roy: may CC0 sound recordings be downloaded? He has not answered, so do not
+
 Done: all art for player and enemies, armor system, combat proof round 1 (no stamina, dodge slots,
 own stance, weapon in the hand, styles: sword, sword + shield, hammer), and after Roy's feedback the
 smoothness round (whole-body swings, adaptive step, enemies that tear loose, new sounds) and the
