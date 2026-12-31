@@ -6,7 +6,7 @@ from constants import *
 from entities import Enemy, Boss
 from forest import ForestScene
 from map_gen import generate_forest
-from weapons import WEAPONS
+from weapons import WEAPONS, equip_weapon
 
 SPAWN_KEYS = {pygame.K_1: "wolf", pygame.K_2: "ranged", pygame.K_3: "melee",
               pygame.K_4: "iron_warden", pygame.K_5: "boss"}
@@ -14,7 +14,7 @@ SPAWN_KEYS = {pygame.K_1: "wolf", pygame.K_2: "ranged", pygame.K_3: "melee",
 HELP = [
     "1 wolf  2 archer  3 swordsman",
     "4 Iron Warden  5 bear  6 clear",
-    "7 weapon  8 shield  Tab gear",
+    "7 weapon  8 left hand  Tab gear",
     "9 slow motion  0 endless health",
     "P play every sound   H hide this",
     "",
@@ -22,7 +22,9 @@ HELP = [
     "Right         block, parry on flash",
     "  (hammer)    hold: heavy blow",
     "Right + left  special attack",
-    "  (dagger)    one slow stab",
+    "  (light)     one slow stab",
+    "TWO LIGHT WEAPONS: right = leaping",
+    "  stab, right again = flurry",
     "Shift sprint  + left: lunge",
     "Space         dodge",
 ]
@@ -70,7 +72,15 @@ class CombatLab(ForestScene):
     def _next_weapon(self):
         keys = list(WEAPONS)
         now  = self.save.get("main_hand", "sword")
-        self.save["main_hand"] = keys[(keys.index(now) + 1) % len(keys)] if now in keys else keys[0]
+        equip_weapon(self.save, keys[(keys.index(now) + 1) % len(keys)] if now in keys else keys[0])
+        self.player._stop_move()
+
+    def _next_off_hand(self):
+        """Nothing, the shield, and with a light weapon also a second one."""
+        light = [k for k, w in WEAPONS.items() if w["class"] == "light"]
+        keys  = [None, "wooden_shield"] + (light if self.save.get("main_hand") in light else [])
+        now   = self.save.get("off_hand")
+        self.save["off_hand"] = keys[(keys.index(now) + 1) % len(keys)] if now in keys else None
         self.player._stop_move()
 
     def _handle_events(self, events):
@@ -82,7 +92,7 @@ class CombatLab(ForestScene):
             elif e.key == pygame.K_6:    self.enemies, self.boss, self.arrows = [], None, []
             elif e.key == pygame.K_7:    self._next_weapon()
             elif e.key == pygame.K_8:
-                self.save["off_hand"] = None if self.save.get("off_hand") else "wooden_shield"
+                self._next_off_hand()
             elif e.key == pygame.K_9:    self.slow = not self.slow
             elif e.key == pygame.K_0:    self.endless = not self.endless
             elif e.key == pygame.K_p:    self._sound_tour()
@@ -128,7 +138,8 @@ class CombatLab(ForestScene):
     def _draw_hud(self):
         super()._draw_hud()
         weapon = WEAPONS[self.save.get("main_hand", "sword")]["name"]
-        shield = "" if not self.player._shield() else " + shield"
+        second = self.player._off_weapon()
+        shield = f" + {second['name']}" if second else " + shield" if self.player._shield() else ""
         lines  = [weapon + shield, f"Falls: {self.falls}", self.info]
         lines += [name for name, on in (("SLOW MOTION", self.slow), ("ENDLESS HEALTH", self.endless)) if on]
         for i, text in enumerate(lines):

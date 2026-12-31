@@ -104,7 +104,7 @@ def reset_save():
 # ── Stat helpers ──────────────────────────────────────────────────────────────
 def get_max_hp(save):       return BASE_HP
 _UPGRADE_DAMAGE = {0: 0, 1: 12, 2: 28, 3: 52}
-def get_bonus_damage(save):
-    weapon = save.get("main_hand", "sword")
+def get_bonus_damage(save, hand="main_hand"):
+    weapon = save.get(hand, "sword")
     tier   = save.get("weapon_upgrades", {}).get(weapon, 0)
     return _UPGRADE_DAMAGE.get(tier, 0)

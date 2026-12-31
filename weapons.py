@@ -3,13 +3,15 @@
 #
 # Controls, the same rule for every weapon:
 #   left click          the combo
-#   right click         what the other hand does: block, or a charged attack
+#   right click         what the other hand does: block, a charged attack, or with a second light
+#                       weapon a leaping stab (and again: a flurry of stabs), see DUAL below
 #   right + left click  the special attack of the weapon, also with a shield.
 #                       No special yet (light weapon): one slow stab from behind your guard
 #
 # Per weapon:
 #   length  - pixels from hand to tip. What you see is what hits: reach follows from this
 #   impact  - how heavy a blow is, stance - how fast it wears down a stance (see stance.py)
+#   slow    - light weapons: extra frames after every blow of a pair
 #   step    - pixels you step forward with a swing, at most: you stop in front of what you hit
 #   combo   - list of moves, the last one is the finisher
 #   block   - reduction:   part of the damage it stops
@@ -22,6 +24,7 @@
 #
 # Per move:
 #   anim         - "sweep_right", "sweep_left": level, across the body
+#                  "stabl": stab with the left hand, "cross": both blades, hits twice, "pounce": both points ahead
 #                  "rise" (right hip to over the left shoulder), "cut" (from there down to the right)
 #                  "thrust" (leans back first), "stab" (short, keeps going), "overhead", "spin", "leap"
 #   windup       - frames before the swing starts
@@ -108,7 +111,7 @@ WEAPONS = {
             "hit_squash": (1.6, 0.5)},
     },
 
-    # ── Light: fastest and weakest (round 2 adds dual wielding) ──────────────
+    # ── Light: fastest and weakest, one in each hand if you like (see DUAL) ──
     "dagger": {
         "name": "Steel Dagger", "type": "melee", "class": "light",
         "damage": 13.0, "length": 32, "impact": 1, "stance": 3, "step": 22,
@@ -123,6 +126,22 @@ WEAPONS = {
              "arc": 0, "tolerance": 30, "damage_mult": 1.3, "reach": 6, "step": 16,
              "hitstop": 2, "shake_strength": 3, "shake_duration": 5,
              "hit_squash": (1.3, 0.7)},
+        ],
+    },
+    "shortsword": {     # longer and heavier than the dagger, but slower
+        "name": "Short Sword", "type": "melee", "class": "light",
+        "damage": 17.0, "length": 42, "impact": 1, "stance": 5, "step": 24, "slow": 3,
+        "lunge": {      # sprint + left
+            "anim": "thrust", "windup": 6, "swing_frames": 13, "cooldown": 27, "commit": 32,
+            "distance": 155, "height": 13, "arc": 0, "damage_mult": 2.0, "stance_mult": 2.0,
+            "impact_bonus": 1, "tolerance": 28, "reach": 6,
+            "hitstop": 6, "shake_strength": 8, "shake_duration": 11, "hit_squash": (1.7, 0.45)},
+        "block": {"reduction": 0.3, "stance_cost": 1.7, "parry": 0, "stagger": 0},
+        "combo": [
+            {"anim": "stab", "windup": 5, "swing_frames": 7, "cooldown": 14,
+             "arc": 0, "tolerance": 30, "damage_mult": 1.3, "reach": 6, "step": 18,
+             "hitstop": 3, "shake_strength": 4, "shake_duration": 6,
+             "hit_squash": (1.4, 0.6)},
         ],
     },
 
@@ -170,6 +189,37 @@ GUARD_STAB = {
     "hit_squash": (1.3, 0.7),
 }
 
+# A light weapon in each hand. No block at all: you attack or you dodge.
+# "hand": 1 = right, -1 = left, 0 = both. The weapon in that hand decides damage, stance and reach.
+DUAL = {
+    "combo": [          # left click
+        {"anim": "stab", "hand": 1, "windup": 3, "swing_frames": 5, "cooldown": 7,
+         "arc": 0, "tolerance": 30, "damage_mult": 1.2, "reach": 6, "step": 16,
+         "hitstop": 2, "shake_strength": 3, "shake_duration": 5, "hit_squash": (1.3, 0.7)},
+        {"anim": "stabl", "hand": -1, "windup": 3, "swing_frames": 5, "cooldown": 7,
+         "arc": 0, "tolerance": 30, "damage_mult": 1.2, "reach": 6, "step": 16,
+         "hitstop": 2, "shake_strength": 3, "shake_duration": 5, "hit_squash": (1.3, 0.7)},
+        {"anim": "cross", "hand": 0, "windup": 7, "swing_frames": 9, "cooldown": 9, "commit": 5,
+         "arc": 0, "tolerance": 60, "damage_mult": 0.75, "stance_mult": 0.9, "impact_bonus": 1, "step": 26,
+         "hitstop": 5, "shake_strength": 8, "shake_duration": 11, "hit_squash": (1.7, 0.45)},
+    ],
+    "pounce": {         # right click: a leap behind both points
+        "anim": "pounce", "hand": 0, "windup": 6, "swing_frames": 15, "cooldown": 22, "commit": 24,
+        "distance": 125, "height": 26, "arc": 0, "damage_mult": 1.2, "stance_mult": 1.6,
+        "impact_bonus": 1, "tolerance": 32, "reach": 6,
+        "hitstop": 5, "shake_strength": 8, "shake_duration": 11, "hit_squash": (1.7, 0.45)},
+    "flurry": [         # right click again: right, left, right, left, all by itself
+        {"anim": anim, "hand": hand, "windup": 2, "swing_frames": 4, "cooldown": 0,
+         "arc": 0, "tolerance": 32, "damage_mult": 0.9, "reach": 6, "step": 9,
+         "hitstop": 2, "shake_strength": 3, "shake_duration": 4, "hit_squash": (1.3, 0.7)}
+        for anim, hand in (("stab", 1), ("stabl", -1), ("stab", 1))
+    ] + [
+        {"anim": "stabl", "hand": -1, "windup": 4, "swing_frames": 7, "cooldown": 30, "commit": 14,
+         "arc": 0, "tolerance": 32, "damage_mult": 1.6, "stance_mult": 2.0, "impact_bonus": 1, "reach": 8,
+         "step": 22, "hitstop": 5, "shake_strength": 8, "shake_duration": 10, "hit_squash": (1.7, 0.45)},
+    ],
+}
+
 SHIELDS = {
     "wooden_shield": {
         "name": "Wooden Shield", "type": "shield",
@@ -187,6 +237,29 @@ def get_weapon(name):
 def get_shield(name):
     """Get a shield by key. Returns None if name is None or not found."""
     return SHIELDS.get(name)
+
+
+def off_weapon(save):
+    """The weapon in the left hand, or None. Only a light one, next to another light one."""
+    off = WEAPONS.get(save.get("off_hand"))
+    return off if off and off["class"] == get_weapon(save.get("main_hand"))["class"] == "light" else None
+
+
+def equip_weapon(save, key):
+    """Take a weapon in the right hand. The left one is put away when they do not go together."""
+    save["main_hand"] = key
+    if save.get("off_hand") in WEAPONS and not off_weapon(save):
+        save["off_hand"] = None
+
+
+def toggle_off_hand(save, key):
+    """Take a shield or light weapon in the left hand, or put it away. False when it does not fit."""
+    before = save.get("off_hand")
+    save["off_hand"] = None if before == key else key
+    if key in WEAPONS and before != key and not off_weapon(save):
+        save["off_hand"] = before
+        return False
+    return True
 
 
 def reach(weapon, move=None):

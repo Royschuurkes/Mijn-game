@@ -8,7 +8,7 @@ import sound
 from armor import ARMOR, SLOTS, toggle_armor, worn
 from constants import SCREEN_H, SCREEN_W
 from items import ITEMS
-from weapons import SHIELDS, WEAPONS
+from weapons import SHIELDS, WEAPONS, equip_weapon, toggle_off_hand
 
 LEFT_W, PAD, ROW_H, VISIBLE, LIST_Y = 270, 14, 28, 11, 40
 C_PANEL, C_BORDER, C_SLOT, C_SELECT = (26, 22, 17), (55, 48, 36), (35, 30, 22), (56, 48, 32)
@@ -55,7 +55,9 @@ class EquipMenu:
             return (self.save.get("armor") or {}).get(ARMOR[key]["slot"]) == key
         if cat == "Active":
             return key in (self.save.get("hotbar") or [])
-        slot = {"Weapon": "main_hand", "Shield": "off_hand", "Accessory": "accessory"}.get(cat)
+        if cat == "Weapon":
+            return key in (self.save.get("main_hand"), self.save.get("off_hand"))
+        slot = {"Shield": "off_hand", "Accessory": "accessory"}.get(cat)
         return slot is not None and self.save.get(slot) == key
 
     def _set_hotbar(self, index, key):
@@ -71,9 +73,9 @@ class EquipMenu:
             toggle_armor(save, key)
             graphics.set_outfit(save["armor"])
         elif cat == "Weapon":
-            save["main_hand"] = key                     # there is always a weapon in hand
+            equip_weapon(save, key)                     # there is always a weapon in hand
         elif cat == "Shield":
-            save["off_hand"] = None if equipped else key
+            toggle_off_hand(save, key)
         elif cat == "Accessory":
             save["accessory"] = None if equipped else key
         elif cat == "Active":
@@ -88,6 +90,11 @@ class EquipMenu:
             return
         sound.play("level_up")
 
+    def _toggle_left_hand(self, entry):
+        """A light weapon goes into the left hand, next to another light one."""
+        fits = entry["cat"] in ("Weapon", "Shield") and toggle_off_hand(self.save, entry["key"])
+        sound.play("level_up" if fits else "denied")
+
     # ── Input ────────────────────────────────────────────────────────────────
     def _handle_equip_events(self, events):
         for e in events:
@@ -98,11 +105,11 @@ class EquipMenu:
             entry = items[self.inv_cursor]
             if e.type == pygame.MOUSEWHEEL:
                 self._move_cursor(-e.y, len(items))
-            elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and e.pos[0] > LEFT_W:
+            elif e.type == pygame.MOUSEBUTTONDOWN and e.button in (1, 3) and e.pos[0] > LEFT_W:
                 row = (e.pos[1] - LIST_Y) // ROW_H
                 if 0 <= row < VISIBLE and self.inv_scroll + row < len(items):
                     self.inv_cursor = self.inv_scroll + row
-                    self._toggle_entry(items[self.inv_cursor])
+                    (self._toggle_entry if e.button == 1 else self._toggle_left_hand)(items[self.inv_cursor])
             elif e.type == pygame.KEYDOWN:
                 if e.key == pygame.K_UP:
                     self._move_cursor(-1, len(items))
@@ -110,6 +117,8 @@ class EquipMenu:
                     self._move_cursor(1, len(items))
                 elif e.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_e):
                     self._toggle_entry(entry)
+                elif e.key == pygame.K_f:
+                    self._toggle_left_hand(entry)
                 elif e.key in (pygame.K_0, pygame.K_KP0) and self._is_equipped(entry):
                     self._toggle_entry(entry)
                 elif e.key in NUMBER_KEYS and entry["cat"] == "Active":
@@ -135,7 +144,7 @@ class EquipMenu:
         self._draw_inventory(items)
         if items:
             self._draw_entry_details(items[self.inv_cursor])
-        self._menu_text("Enter/click: equip or remove   1-5: hotbar   Tab: close",
+        self._menu_text("Enter: equip  F: left hand  1-5: hotbar  Tab: close",
                         LEFT_W + PAD + 6, SCREEN_H - 26, C_DIM)
 
     def _draw_character_panel(self):
@@ -156,7 +165,7 @@ class EquipMenu:
         armor = save.get("armor") or {}
         slots = [(label, name(ARMOR, armor.get(slot))) for slot, label in SLOTS.items()]
         slots += [("Main", name(WEAPONS, save.get("main_hand", "sword"))),
-                  ("Off", name(SHIELDS, save.get("off_hand"))),
+                  ("Off", name({**SHIELDS, **WEAPONS}, save.get("off_hand"))),
                   ("Charm", name(ITEMS, save.get("accessory")))]
         for i, (label, value) in enumerate(slots):
             y = 236 + i * 34 + (8 if i >= len(SLOTS) else 0)
@@ -192,6 +201,8 @@ class EquipMenu:
             label = entry["cat"]
             if label == "Active" and equipped:
                 label = f"[{self.save['hotbar'].index(entry['key']) + 1}] {label}"
+            if label == "Weapon" and self.save.get("off_hand") == entry["key"]:
+                label = "Both hands" if self.save.get("main_hand") == entry["key"] else "Left hand"
             self._menu_text(label, right - 6, y + 5, CATEGORY_COLOR.get(entry["cat"], C_DIM), right=True)
 
     def _entry_lines(self, entry):
@@ -203,8 +214,9 @@ class EquipMenu:
             right = "charged blow" if d.get("charged") else "block and parry" if d["block"]["parry"] else "weak block"
             both  = {"spin": "whirlwind", "leap": "earthquake"}.get(d.get("special", {}).get("anim"), "none")
             return [(f"{d['class'].capitalize()}, damage {d['damage']:.0f}, stance damage {d['stance']}", C_TEXT),
-                    (f"Left: combo of {len(d['combo'])}", C_TEXT), (f"Right: {right}", C_TEXT),
-                    (f"Right + left: {both}", C_TEXT)]
+                    (f"Left: combo of {len(d['combo'])}" if len(d["combo"]) > 1 else "Left: stab", C_TEXT), (f"Right: {right}", C_TEXT),
+                    ("With a second light weapon: leaping stab, then a flurry. No block", C_GOOD)
+                    if d["class"] == "light" else (f"Right + left: {both}", C_TEXT)]
         if cat == "Shield":
             return [(f"Stops {d['block']['reduction']:.0%} of a blow, easier to parry", C_TEXT),
                     ("Right: block. Your weapon keeps its special attack", C_TEXT)]

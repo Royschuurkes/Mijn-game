@@ -2,7 +2,7 @@
 # Subclass this and implement the abstract methods to create a new level.
 import math, random, pygame
 from constants import *
-from entities import Player, Enemy, Boss, Arrow, normalize, angle_diff
+from entities import Player, Enemy, Boss, Arrow, STABS, normalize, angle_diff
 from effects import Particle, ScreenShake, FreezeFrames, ParticleSystem, DamageNumberSystem, HitFlash
 from level_manager import LevelManager, generate_floor_graph, OPPOSITE
 from items import ITEMS, RARITY_COLOR, RARITY_NAME, pick_items
@@ -772,7 +772,7 @@ class BaseLevel(EquipMenu):
         else:
             self.particles.blood_splatter(target.x, target.y, angle)
             blunt = sp._weapon()["class"] == "two-handed"
-            stab  = sp.move["anim"] in ("stab", "thrust")
+            stab  = sp.move["anim"] in STABS
             if not blunt:
                 sound.play("hit_stab" if stab else "hit_blade")
             if blunt or impact >= 3:
@@ -789,7 +789,8 @@ class BaseLevel(EquipMenu):
         cut = angle                         # the line follows the blade, not the push
         if swing and sp._side():
             cut = angle + sp._side() * (60 if sp.move["anim"] in ("rise", "cut") else 85)
-        self.bursts.append(graphics.Slice(target.x, target.y, cut, 58 if big else 26 if impact < 2 else 42, heavy=big))
+        for turn in (-45, 45) if sp.move["anim"] == "cross" else (0,):
+            self.bursts.append(graphics.Slice(target.x, target.y, cut + turn, 58 if big else 26 if impact < 2 else 42, heavy=big))
         self.shake.kick(nx, ny, 3 + 4 * impact if swing else 6)
         self.shake.start(data.get("shake_strength", 4), data.get("shake_duration", 8))
         if is_boss or (swing and sp._is_finisher()):

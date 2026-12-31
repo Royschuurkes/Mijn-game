@@ -110,7 +110,10 @@ Combat, one rule for every weapon:
 - Weapon + shield: right = strong block, wider parry window. A shield only changes the right button:
   right + left stays the special attack of the weapon. Never the combo from behind a guard
 - Two-handed: right (hold) = charged blow, right + left = leap with earthquake; cannot block
-- Light weapon: weak block, no parry, no special yet: right + left = one slow stab (GUARD_STAB); dual wielding comes in round 2
+- Light weapon: weak block, no parry, no special yet: right + left = one slow stab (GUARD_STAB)
+- Two light weapons (DUAL in weapons.py, off_hand holds the second one): left = stab right, stab left, cut
+  with both (hits twice). Right = leaping stab, right again = flurry right-left-right-left. No block at all:
+  attack or dodge. Most hits of all styles, little stance damage: made for later "on hit" buffs
 - Every weapon: sprint + left = a long lunge, sword and dagger behind the point, axe and hammer as a
   jumping blow. Hits hard, but you are stuck for a moment after it ("commit" and "cooldown" in "lunge")
 - Attacking straight out of a dodge: the first blow of the combo with a longer step
@@ -362,14 +365,15 @@ Done: all art for player and enemies, armor system, combat proof round 1 (no sta
 own stance, weapon in the hand, styles: sword, sword + shield, hammer), and after Roy's feedback the
 smoothness round (whole-body swings, adaptive step, enemies that tear loose, new sounds) and the
 power round (diagonal sword blows, dagger that only stabs, heavier impact, sharper sword sounds),
-and the sprint lunge: a big jump for every weapon, with a real pause after landing.
+the sprint lunge (a big jump for every weapon, with a real pause after landing), and round 2:
+short sword and dual wielding. In the menu F puts a light weapon in the left hand, in the lab key 8.
 Roy still has to play and hear it: python main.py --lab  (P plays every sound; Claude cannot listen,
 so Roy's ears decide). Sounds that still disappoint: tune sound.py, or CC0 recordings (ask first).
 
 Order agreed with Roy; one step at a time, stop after each step:
-1. Combat proof  <- HERE, the smoothness round waits for Roy's feedback
-   Round 2: light weapons and dual wield (right = leaping stab, again = flurry of stabs)
-   Round 3: shortbow, longbow, crossbow; then wand (quick, homing) and staff (slow, area);
+1. Combat proof  <- HERE, round 2 waits for Roy's feedback
+   Round 2: light weapons and dual wield: done
+   Round 3: NEXT: shortbow, longbow, crossbow; then wand (quick, homing) and staff (slow, area);
    a wand in the empty hand of a light weapon makes a spellblade
 2. Start with nothing: a branch as first weapon, then find the others
 3. Memories: exp becomes "recollected memory"; stats Vitality, Resolve (stance, dodge slots), Strength, Magica; level at
@@ -418,7 +422,7 @@ Parry system:
 - Wolf mid-attack is interrupted on parry (state reset to recovery)
 
 Weapon & equipment system:
-- Data-driven weapon definitions in weapons.py (sword, dagger, axe, hammer)
+- Data-driven weapon definitions in weapons.py (sword, dagger, short sword, axe, hammer)
 - Each weapon has unique combo pattern with per-step tuning (arc, damage, timing, animation)
 - A swing is: wind-in, step out, turn the torso, follow through (FOLLOW, SETTLE in entities.py).
   The next sweep starts where the last one ended; dodge, block or swing cancel the follow-through

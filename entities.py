@@ -1,8 +1,9 @@
 # entities.py - Player, Enemy, Boss, Arrow
 import math, random
+from functools import partial
 import pygame
 from constants import *
-from weapons import get_weapon, get_shield, reach, GUARD_STAB
+from weapons import get_weapon, get_shield, off_weapon, reach, GUARD_STAB, DUAL
 from stance import Stance, reaction, REACTIONS, UNSHAKEABLE, BROKEN_DAMAGE, BROKEN_DAMAGE_HEAVY
 from enemy_defs import get_enemy
 from boss_defs import get_boss
@@ -45,6 +46,9 @@ def lerp(a, b, t):
 
 SIDE = {"sweep_right": 1, "spin": 1, "sweep_left": -1, "rise": -1, "cut": 1}     # which way the blade travels
 TILT = {"rise": 1, "cut": -1}                               # diagonal: the blade climbs or falls along the way
+
+
+STABS = ("stab", "stabl", "thrust", "pounce")                # with the point
 
 
 def power_ease(t):
@@ -104,7 +108,9 @@ class Player:
 
         # The move being made. It goes: charging or windup -> swing -> recover
         self.move         = None            # move data from weapons.py
-        self.kind         = "combo"         # "combo", "guard" (stab from behind a block), "charged", "special" or "lunge"
+        self.kind         = "combo"         # "combo", "guard" (stab from behind a block), "charged", "special", "lunge",
+                                            # and with two weapons "pounce" or "flurry"
+        self.queue        = []              # moves that follow by themselves: the rest of a flurry
         self.combo_step   = 0               # last combo hit made, 0 = start again
         self.combo_keep   = 0
         self.charging     = 0               # frames charged so far
@@ -118,7 +124,7 @@ class Player:
         self.chained      = False           # this move follows straight on another one
         self.arc_from     = 0.0             # angle where the current sweep started
         self.targets      = []              # everything you can hit, set by the level
-        self.blade        = [18.0, -38.0]   # angle and pitch the weapon is shown at
+        self.blades       = {1: [18.0, -38.0], -1: [-18.0, -38.0]}      # angle and pitch each weapon is shown at
         self.vx = self.vy = 0.0             # walking speed, follows the keys smoothly
         self.hit_ids      = set()
         self.turns        = 1               # whirlwind: how many, and which one we are in
@@ -183,8 +189,25 @@ class Player:
             return None
         return get_shield(self.save.get("off_hand"))
 
+    def _off_weapon(self):
+        """The weapon in the left hand, None without one."""
+        return off_weapon(self.save)
+
+    def _striking(self):
+        """The weapon behind the current move. With both at once their damage and stance add up."""
+        main, off = self._weapon(), self._off_weapon()
+        hand = self.move.get("hand", 1) if self.move and off else 1
+        if hand:
+            return main if hand > 0 else off
+        return {**main, "stance": main["stance"] + off["stance"], **{k: max(main[k], off[k]) for k in ("length", "impact")}}
+
+    def _combo(self):
+        return DUAL["combo"] if self._off_weapon() else self._weapon()["combo"]
+
     def _block_stats(self):
         """Block data of the shield, otherwise of the weapon. None = cannot block."""
+        if self._off_weapon():
+            return None
         return (self._shield() or self._weapon()).get("block")
 
     def _special(self):
@@ -194,11 +217,16 @@ class Player:
     @property
     def big_move(self):
         """A charged or special attack, or a lunge."""
-        return self.kind in ("charged", "special", "lunge")
+        return self.kind in ("charged", "special") or self.jumps
+
+    @property
+    def jumps(self):
+        """An attack that flies forward."""
+        return self.kind in ("lunge", "pounce")
 
     def _is_finisher(self):
         """The big blows: end of the combo, charged and special attacks."""
-        steps = len(self._weapon()["combo"])
+        steps = len(self._combo())
         return self.big_move or (steps > 1 and self.combo_step >= steps)
 
     def has_item(self, key):
@@ -223,6 +251,7 @@ class Player:
         self.kind        = "combo"
         self.charging    = self.windup = self.swing_timer = self.recover = 0
         self.combo_step  = self.combo_keep = 0
+        self.queue       = []
         self.step_in     = 0.0
         self.long_step   = False
         self.move_age    = 99
@@ -264,8 +293,11 @@ class Player:
         self.move_age    = 0
         # A combo step can be followed up during its own swing; big blows recover afterwards
         self.recover     = m["cooldown"] + (self.swing_total if self._is_finisher() else 0)
+        if self._off_weapon():
+            self.recover += self._striking().get("slow", 0)
         self.combo_keep  = self.COMBO_KEEP
         self.hit_ids     = set()
+        self._turn       = 0
         self.fx, self.fy = self.lock_fx, self.lock_fy = self.aim_x, self.aim_y
         self.step_in     = self._step_length(m) * (1 - self.STEP_DRAG)
         self.facing_locked = True
@@ -273,18 +305,18 @@ class Player:
             far = min(m["distance"], max(0.0, self.aim_dist)) / self.swing_total
             self.leap_dx, self.leap_dy = self.aim_x * far, self.aim_y * far
             self.step_in = 0.0
-        if self.kind == "lunge":
+        if self.jumps:
             n = self._flight()
             self.fly_speed = self._step_length(m) * (1 - self.LUNGE_DRAG) / (1 - self.LUNGE_DRAG ** n)
             self.step_in   = 0.0
             self.dust      = 0.6
-            if m["anim"] == "thrust":
+            if m["anim"] in STABS:
                 sound.play("thrust")
         self.long_step = False
         if self.big_move or self._weapon()["impact"] >= 3:
             sound.play("swing_heavy")
         else:
-            sound.play(m["anim"] if m["anim"] in ("thrust", "stab") else "swing")
+            sound.play({"thrust": "thrust", "stab": "stab", "stabl": "stab"}.get(m["anim"], "swing"))
 
     SWAY_BACK = -1.6        # speed of the small step back before a thrust
     STEP_DRAG = 0.78        # how much speed of a step is left every frame
@@ -296,12 +328,12 @@ class Player:
 
     @property
     def lunging(self):
-        return self.kind == "lunge" and self.swing_timer > self.swing_total - self._flight()
+        return self.jumps and self.swing_timer > self.swing_total - self._flight()
 
     @property
     def rooted(self):
         """Still getting up after an earthquake or a lunge."""
-        return self.kind in ("special", "lunge") and self.recover > 0 and not self._can_cancel()
+        return self.big_move and self.kind != "charged" and self.recover > 0 and not self._can_cancel()
 
     def _lift(self):
         """How high he is off the ground."""
@@ -315,19 +347,19 @@ class Player:
 
     def _step_length(self, m):
         """Pixels to step out: just far enough to reach what you aim at, never through it."""
-        step   = m.get("step", self._weapon()["step"]) if self.kind != "lunge" else m["distance"]
+        step   = m.get("step", self._weapon()["step"]) if not self.jumps else m["distance"]
         if self.long_step:
             step = max(step, 60)
-        length = reach(self._weapon(), m)
+        length = reach(self._striking(), m)
         ahead  = self.move_dx * self.aim_x + self.move_dy * self.aim_y
         aim    = math.degrees(math.atan2(self.aim_y, self.aim_x))
         gaps   = [math.hypot(v.x - self.x, v.y - self.y) - v.radius for v in self.targets
                   if abs(angle_diff(aim, math.degrees(math.atan2(v.y - self.y, v.x - self.x)))) < self.AIM_CONE]
-        if ahead < -0.3 and self.kind != "lunge":   # walking backwards: you want to keep your distance
+        if ahead < -0.3 and not self.jumps:   # walking backwards: you want to keep your distance
             step *= 0.25
         elif gaps and min(gaps) < length + max(60, step):
             step = min(step, max(4, min(gaps) - 0.62 * length))
-        elif ahead < 0.3 and self.kind != "lunge" and not self.long_step:     # no enemy and not walking forward
+        elif ahead < 0.3 and not self.jumps and not self.long_step:     # no enemy and not walking forward
             step *= 0.5
         return step
 
@@ -347,9 +379,27 @@ class Player:
             self._begin(GUARD_STAB, "guard")
             return True
         self.long_step = dodged                     # strike straight out of a dodge
-        combo = self._weapon()["combo"]
+        combo = self._combo()
         step  = self.combo_step % len(combo) + 1
         self._begin(combo[step - 1], "combo", step)
+        return True
+
+    FLURRY_WINDOW = 40      # frames after landing in which another right click gives the flurry
+
+    def _try_pounce(self):
+        """Right click with two weapons: a leaping stab, and right after it a flurry of stabs."""
+        if self.flinch_timer or self.stun_timer:
+            return False
+        if self.kind == "pounce" and self.move and not self.windup and not self.swing_timer \
+                and self.move_age < self.swing_total + self.FLURRY_WINDOW and not self.dodge_timer:
+            self.queue = list(DUAL["flurry"])
+            self._begin(self.queue.pop(0), "flurry")
+            return True
+        if not self._ready():
+            return False
+        self._stop_move()
+        self.sprinting = False
+        self._begin(DUAL["pounce"], "pounce")
         return True
 
     def _try_special(self):
@@ -436,7 +486,7 @@ class Player:
                 elif e.button == 1:
                     self.attack_buffer = self.ATTACK_BUFFER
                 else:
-                    self.block_buffer = self.BLOCK_BUFFER
+                    self.block_buffer = self.ATTACK_BUFFER if self._off_weapon() else self.BLOCK_BUFFER
 
         for name, action in (("dodge_buffer", self._try_dodge), ("special_buffer", self._try_special),
                              ("attack_buffer", self._try_attack), ("block_buffer", self._press_block)):
@@ -451,6 +501,8 @@ class Player:
 
     def _press_block(self):
         """A fresh right click: raises your guard, breaks off a swing, and may be a parry."""
+        if self._off_weapon():
+            return self._try_pounce()
         stats = self._block_stats()
         if not stats:
             return True
@@ -473,7 +525,7 @@ class Player:
 
     # ── Per-frame update ──────────────────────────────────────────────────────
     def _speed(self):
-        if self.windup and self.kind == "lunge": return PLAYER_SPEED        # keeps his momentum
+        if self.windup and self.jumps:     return PLAYER_SPEED        # keeps his momentum
         if self.windup or self.charging:   return PLAYER_SPEED * 0.45
         if self.swing_timer:               return PLAYER_SPEED * self.move.get("move", 0.35)
         if self.rooted:                    return 0.0
@@ -573,6 +625,8 @@ class Player:
                 sound.play("slam")
             if self.swing_timer == 0 and self.move["anim"] == "leap":
                 self.scale_x, self.scale_y = 1.6, 0.5
+            if self.swing_timer == 0 and self.queue:
+                self._begin(self.queue.pop(0), self.kind)
         if self.swing_timer == 0:
             self.facing_locked = self.rooted
         if self.combo_keep > 0 and not self.windup:
@@ -669,8 +723,10 @@ class Player:
         return half + self.FOLLOW_ARC * ease_out(min(1.0, max(0, self._follow_age()) / self.FOLLOW))
 
     def _damage(self):
-        weapon = self._weapon()
-        damage = weapon["damage"] + get_bonus_damage(self.save)
+        hand   = self.move.get("hand", 1) if self._off_weapon() else 1
+        damage = 0
+        if hand >= 0: damage += self._weapon()["damage"] + get_bonus_damage(self.save)
+        if hand <= 0: damage += self._off_weapon()["damage"] + get_bonus_damage(self.save, "off_hand")
         if self.has_item("fire_damage") or self.has_active_effect("fire_potion"):
             damage *= 1.25
         if self.has_item("berserker"):
@@ -682,8 +738,13 @@ class Player:
         if self.swing_timer <= 0:
             return []
         m      = self.move
-        length = reach(self._weapon(), m)
+        length = reach(self._striking(), m)
         head, prog = self._heading()
+        if m["anim"] == "cross":                    # each blade hits, once it has come in from outside
+            if prog < 0.2:
+                return []
+            if prog > 0.6 and not self._turn:
+                self.hit_ids, self._turn = set(), 1
         damage = self._damage() * m["damage_mult"] * lerp(1.0, m.get("power", (1, 1))[0], self.power)
         if self._is_finisher() and self.has_item("combo_master"):
             damage *= 1.5
@@ -725,7 +786,7 @@ class Player:
 
     def hit_power(self):
         """(impact, stance damage) of the current attack, see stance.py."""
-        weapon = self._weapon()
+        weapon = self._striking()
         m = self.move
         stance = weapon["stance"] * m.get("stance_mult", 1.0) * lerp(1.0, m.get("power", (1, 1))[1], self.power)
         return weapon["impact"] + m.get("impact_bonus", 0), stance
@@ -745,7 +806,7 @@ class Player:
         anim   = m["anim"] if m else None
         after  = self._follow_age()
         follow = 6 if moving else self.FOLLOW
-        if self.kind == "lunge" and m:               # stays down in the lunge until he can get up
+        if self.jumps and m:                         # stays down in the lunge until he can get up
             follow = max(follow, m["commit"] - self.swing_total)
 
         if not self.alive:                           state = "death"
@@ -771,7 +832,8 @@ class Player:
             shake = math.sin(self.tick * 1.9) * 4 if self.charging and self.charging >= m["charge"] else 0
             if anim in ("overhead", "leap"): return "chop", min(1, t // 3), fx, fy, shake, 132, False
             if anim in COILS:                        # straight out of another blow he skips the first frame
-                return anim, min(COILS[anim] - 1, t // 3 + (self.chained and t > 0)), fx, fy, 0, 0, False
+                index = min(COILS[anim] - 1, t // 3 + (self.chained and t > 0))
+                return anim, index, fx, fy, *(self._cross(0) if anim == "cross" else (0, 0)), False
             back = -self._side() * (self.SPIN_FROM if anim == "spin" else self.arc_from)
             if anim in TILT:
                 index = graphics.slash_frame(back, self._side()) if self.chained or t > 1 else SLASH + 2
@@ -784,6 +846,10 @@ class Player:
                 down = min(1.0, prog * 2) if anim == "overhead" else max(0.0, prog - 0.7) / 0.3
                 index = 1 if down < 0.2 else 2 if down < 0.55 else 3 if down < 0.95 else 4
                 return "chop", index, fx, fy, 0, lerp(132, -8, down ** 1.5), True
+            if anim == "cross":
+                return anim, 1 + round(self._cross_time(prog) * 3), fx, fy, *self._cross(prog), True
+            if anim == "pounce":                     # flies stretched out, lands on his front foot
+                return anim, 4 if not self.lunging else 2 if prog < 0.12 else 3, fx, fy, 0, 0, True
             if anim in COILS:
                 return anim, COILS[anim] + min(2, int(prog * 7)), fx, fy, 0, 0, True
             if anim == "spin":                       # the whole body turns along
@@ -796,9 +862,11 @@ class Player:
             if self._side():
                 rel = self._side() * self._follow_angle()
                 return slash, graphics.slash_frame(rel, self._side()), fx, fy, rel, self._pitch(rel), True
-            if anim == "stab":                       # out and straight back again
-                return "stab", COILS[anim] + (2 if after < 2 else 1 if after < 4 else 0), fx, fy, 0, 0, True
-            return ("thrust", COILS[anim] + 2, fx, fy, 0, 0, True) if anim == "thrust" else ("chop", 4, fx, fy, 0, -8, True)
+            if anim in ("stab", "stabl"):            # out and straight back again
+                return anim, COILS[anim] + (2 if after < 2 else 1 if after < 4 else 0), fx, fy, 0, 0, True
+            if anim in COILS:
+                return anim, COILS[anim] + 2, fx, fy, *(self._cross(1) if anim == "cross" else (0, 0)), True
+            return ("chop", 4, fx, fy, 0, -8, True)
         # Carried at rest: a big weapon over the shoulder, a small one low at your side
         rest = (5, 122) if two else (18, -38)
         if state == "settle":
@@ -807,16 +875,29 @@ class Player:
             return (sheet, first + (after - follow) * 2 // self.SETTLE, fx, fy, *rest, False)
         return (state, step if state == "walk" else t // 14, fx, fy, *rest, False)
 
+    def _cross_time(self, prog):
+        """How far both blades are in a cross cut: slow, then through all at once."""
+        return min(1.0, power_ease(min(1.0, prog * 1.25)))
+
+    def _cross(self, prog):
+        """(angle, pitch) of the right blade in a cross cut; the left one mirrors it."""
+        t = self._cross_time(prog)
+        return lerp(100, -62, t), lerp(52, -14, t)
+
+    def _blade_angles(self, yaw, pitch, exact):
+        """What each hand does with its weapon: side -> (angle, pitch, exact)."""
+        busy = self.move and self.anim_state in ("windup", "swing", "follow", "settle")
+        hand = self.move.get("hand", 1) if busy and self._off_weapon() else 0 if not busy else 1
+        if hand == 0:                                # both do the same, mirrored
+            return {1: (yaw, pitch, exact), -1: (-yaw, pitch, exact)}
+        ready = (150, -10, False) if self.kind == "lunge" else (24, 12, False)      # the other one waits its turn
+        return {hand: (yaw, pitch, exact), -hand: (-hand * ready[0], *ready[1:])}
+
     def draw(self, surface, cam_x, cam_y):
         sx, sy = int(self.x - cam_x), int(self.y - cam_y)
-        weapon = self._weapon()
         shield = self._shield()
+        off    = self._off_weapon()
         anim, index, fx, fy, yaw, pitch, exact = self._pose()
-        if yaw is not None:                          # between two poses the weapon glides along
-            speed = 1.0 if exact else 0.4
-            self.blade[0] += angle_diff(self.blade[0], yaw) * speed
-            self.blade[1] += (pitch - self.blade[1]) * speed
-            yaw, pitch = math.degrees(math.atan2(fy, fx)) + self.blade[0], self.blade[1]
 
         glow = None
         if self.alive and self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
@@ -830,16 +911,23 @@ class Player:
         full   = bool(self.charging and self.charging >= self.move["charge"])
         parts  = []                                  # (depth, draw): behind or in front of the body
         size   = (self.scale_x, self.scale_y)
-        length = weapon["length"]
         tip    = None
-        if yaw is not None:
-            hx, hy, depth = graphics.hand("player", anim, index, fx, fy, 1, *size)
-            grip  = (sx + hx, sy + hy - lift)
-            tip   = graphics.blade_tip(grip, yaw, pitch, length)
+        fist   = "steel" if (self.save.get("armor") or {}).get("body") == "plate_armor" else "skin"
+        angles = self._blade_angles(yaw, pitch, exact) if yaw is not None else {}
+        for side, weapon, key in ((-1, off, self.save.get("off_hand")), (1, self._weapon(), self.save.get("main_hand", "sword"))):
+            if not weapon or side not in angles:
+                continue
+            yaw, pitch, exact = angles[side]
+            blade = self.blades[side]                # between two poses a weapon glides along
+            speed = 1.0 if exact else 0.4
+            blade[0] += angle_diff(blade[0], yaw) * speed
+            blade[1] += (pitch - blade[1]) * speed
+            yaw, pitch = math.degrees(math.atan2(fy, fx)) + blade[0], blade[1]
+            hx, hy, depth = graphics.hand("player", anim, index, fx, fy, side, *size)
+            grip   = (sx + hx, sy + hy - lift)
+            tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
-            fist  = "steel" if (self.save.get("armor") or {}).get("body") == "plate_armor" else "skin"
-            key   = self.save.get("main_hand", "sword")
-            parts.append((depth, lambda: graphics.draw_held(surface, key, grip, tip, fist, golden=full)))
+            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full)))
         if shield and yaw is not None:
             hx, hy, depth = graphics.hand("player", anim, index, fx, fy, -1, *size)
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
@@ -870,7 +958,7 @@ class Player:
 
     def _draw_trail(self, surface, sx, sy):
         m      = self.move
-        length = reach(self._weapon(), m)
+        length = reach(self._striking(), m)
         heavy  = self._is_finisher() or self._weapon()["impact"] >= 3
         fh     = math.degrees(math.atan2(self.fy, self.fx))
         if self.swing_timer:
@@ -885,12 +973,33 @@ class Player:
                 graphics.draw_slash(surface, sx, sy, start, head, length, fade, heavy=heavy)
             else:
                 graphics.draw_ribbon(surface, self._blade_path(sx, sy, start - fh, head - fh), fade, heavy)
+        elif m["anim"] == "cross":
+            for side in (-1, 1):
+                graphics.draw_ribbon(surface, self._cross_path(sx, sy, side, prog), fade, True)
         elif m["anim"] in COILS and self.swing_timer:
-            graphics.draw_stab(surface, sx, sy - self._lift(), self.fx, self.fy, length, prog)
+            hand  = m.get("hand", 1)                 # with two weapons the streak is beside the middle
+            sides = (-hand,) if hand else (-1, 1)
+            for side in sides if self._off_weapon() else (0,):
+                ox, oy = self.fy * side * 7, -self.fx * side * 7 * 0.74
+                graphics.draw_stab(surface, sx + ox, sy + oy - self._lift(), self.fx, self.fy, length, prog)
         elif m["anim"] == "overhead" and 0.5 <= prog and self.swing_timer:
             bx, by = self.blast_spot()
             graphics.draw_shockwave(surface, int(sx + bx - self.x), int(sy + by - self.y),
                                     m["blast"] * min(1.0, 0.5 + (prog - 0.5) * 2), int(230 * (1.2 - prog)))
+
+    def _cross_path(self, sx, sy, side, prog):
+        """(hand, tip) of one weapon along the last part of a cross cut."""
+        path   = []
+        fh     = math.degrees(math.atan2(self.fy, self.fx))
+        length = (self._weapon() if side > 0 else self._off_weapon() or self._weapon())["length"]
+        for i in range(15):
+            p    = lerp(max(0.0, prog - 0.6), prog, i / 14)
+            spot = 1 + self._cross_time(p) * 3
+            a, b = (graphics.hand("player", "cross", n, self.fx, self.fy, side) for n in (int(spot), min(4, int(spot) + 1)))
+            grip = (sx + lerp(a[0], b[0], spot % 1), sy + lerp(a[1], b[1], spot % 1))
+            yaw, pitch = self._cross(p)
+            path.append((grip, graphics.blade_tip(grip, fh + side * yaw, pitch, length)))
+        return path
 
     def _blade_path(self, sx, sy, start, end):
         """(hand, tip) of the weapon at 15 moments of the sweep between two angles: the streak follows it exactly."""
