@@ -9,7 +9,6 @@ import constants
 from armor import ARMOR
 from weapons import WEAPONS, SHIELDS
 from constants import load_save, save_game, SCREEN_W, SCREEN_H, FPS
-import graphics
 import sound
 
 
@@ -37,9 +36,6 @@ def main(test=False, lab=False):
 
     save  = load_test_save() if test or lab else load_save()
     scene = "lab" if lab else "forest" if test else "hub"
-    graphics.set_outfit(save.get("armor"))
-    while graphics.preload_step():      # load the player now, not in the middle of a fight
-        pass
 
     while True:
         if scene == "hub":

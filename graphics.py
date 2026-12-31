@@ -9,13 +9,9 @@ import pygame
 import art_render
 import character
 import enemy_art
-from constants import NEW_ART, TILE, VIEW_H, VIEW_W, ZOOM
-
-if NEW_ART:
-    import soft_player
+from constants import SCREEN_H, SCREEN_W, TILE
 
 SPRITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sprites")
-FRAME  = 72                     # frame size of the player sheet, in art pixels
 SCALE  = 2                      # screen pixels per art pixel
 FEET   = 12                     # feet are this far below an entity's centre
 SQUASH = 0.4                    # how much of the squash & stretch the sprites show
@@ -26,35 +22,19 @@ FIRE_LIGHT   = (66, (99, 62, 0))
 OUTLINE      = (14, 12, 24)
 WHITE_FLASH  = (150, 150, 150)
 
-_sheets, _cache, _outfit = {}, {}, {}
+_sheets, _cache = {}, {}
 
 
 # ── Sheets and frames ────────────────────────────────────────────────────────
 
-def _build_player_sheet(anim):
-    """Stack the layers of everything worn into one ordinary sheet."""
-    layers = [character.load_layer(f"player_{l}_{anim}", SPRITE_DIR) for l in character.layers_for(_outfit)]
-    rgb, depth = art_render.stack_layers(layers)
-    h, w = depth.shape
-    # Finish per frame, so outlines do not run into the neighbouring frame
-    split = lambda a: a.reshape(h // FRAME, FRAME, w // FRAME, FRAME, -1).swapaxes(1, 2)
-    out = art_render.finish(split(rgb), split(depth)[..., 0]).swapaxes(1, 2).reshape(h, w, 4)
-    return pygame.image.frombuffer(out.tobytes(), (w, h), "RGBA").convert_alpha()
-
-
 def _sheet(name):
     if name not in _sheets:
-        if name.startswith("player_"):
-            _sheets[name] = _build_player_sheet(name[len("player_"):])
-        else:
-            _sheets[name] = pygame.image.load(os.path.join(SPRITE_DIR, name + ".png")).convert_alpha()
+        _sheets[name] = pygame.image.load(os.path.join(SPRITE_DIR, name + ".png")).convert_alpha()
     return _sheets[name]
 
 
 def frame(who, anim, i, fx, fy):
     """One scaled frame of a character, facing direction (fx, fy)."""
-    if NEW_ART and who == "player":
-        return soft_player.frame(anim, i, fx, fy)
     sheet = _sheet(f"{who}_{anim}")
     n   = art_render.DIRS
     d   = round(math.atan2(fy, fx) / (2 * math.pi) * n) % n
@@ -66,34 +46,9 @@ def frame(who, anim, i, fx, fy):
     return _cache[key]
 
 
-def set_outfit(armor):
-    """Dress the player. armor = save["armor"]: slot -> key or None."""
-    if NEW_ART:
-        return soft_player.set_outfit(armor)
-    new = {slot: key for slot, key in (armor or {}).items() if key}
-    if new == _outfit:
-        return
-    _outfit.clear(); _outfit.update(new)
-    for key in [k for k in _sheets if k.startswith("player_")]: del _sheets[key]
-    for key in [k for k in _cache if k[0] == "player"]: del _cache[key]
-
-
-def preload_step():
-    """Load at most one missing player animation. Returns False when all are loaded."""
-    if NEW_ART:
-        return any(soft_player.load(anim) for anim in character.ANIMS)
-    for anim in character.ANIMS:
-        if f"player_{anim}" not in _sheets:
-            _sheet(f"player_{anim}")
-            return True
-    return False
-
-
 # ── Characters and weapons ───────────────────────────────────────────────────
 
 def frame_count(who, anim):
-    if who == "player":
-        return len(character.ANIMS[anim])
     sheet = _sheet(f"{who}_{anim}")
     return sheet.get_width() * art_render.DIRS // sheet.get_height()
 
@@ -105,14 +60,12 @@ def preload(who):
 
 
 def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squash=SQUASH):
-    qx, qy = 1 + (scale_x - 1) * squash, 1 + (scale_y - 1) * squash
-    if isinstance(img, tuple):              # the player in the new art
-        return soft_player.draw(surface, img, sx, sy, qx, qy, glow)
     if glow:
         img = img.copy()
         img.fill(glow, special_flags=pygame.BLEND_RGB_ADD)
     w, h   = img.get_size()
     ground = h * art_render.GROUND
+    qx, qy = 1 + (scale_x - 1) * squash, 1 + (scale_y - 1) * squash
     if abs(qx - 1) > 0.03 or abs(qy - 1) > 0.03:
         w, h, ground = int(w * qx), int(h * qy), ground * qy
         img = pygame.transform.scale(img, (w, h))
@@ -121,8 +74,6 @@ def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squas
 
 def draw_ghost(surface, img, sx, sy, alpha):
     """Pale blue afterimage of a sprite."""
-    if isinstance(img, tuple):
-        return soft_player.draw(surface, img, sx, sy, glow=(90, 130, 200), alpha=alpha)
     img = img.copy()
     img.fill((90, 130, 200), special_flags=pygame.BLEND_RGB_ADD)
     img.set_alpha(alpha)
@@ -132,10 +83,7 @@ def draw_ghost(surface, img, sx, sy, alpha):
 def hand(who, anim, i, fx, fy, side, scale_x=1.0, scale_y=1.0):
     """Where a hand is on screen in this sprite frame, relative to the entity: (x, y, depth).
     side 1 = right, -1 = left. depth below 0: on the far side of the body."""
-    if NEW_ART and who == "player":
-        x, y, depth = soft_player.hand(anim, i, fx, fy, side)
-        return x * (1 + (scale_x - 1) * SQUASH), soft_player.FEET + y * (1 + (scale_y - 1) * SQUASH), depth
-    anims = character.ANIMS if who == "player" else enemy_art.ENEMIES[who][1]
+    anims = enemy_art.ENEMIES[who][1]
     i     = int(i) % len(anims[anim])
     n     = art_render.DIRS
     d     = round(math.atan2(fy, fx) / math.tau * n) % n
@@ -156,10 +104,10 @@ def blade_tip(grip, yaw, pitch, length):
             grip[1] + (math.sin(a) * math.cos(p) - math.sin(p) * art_render.CP) * length)
 
 
-def draw_shadow(surface, sx, sy, r, feet=FEET):
+def draw_shadow(surface, sx, sy, r):
     s = pygame.Surface((r * 2, r), pygame.SRCALPHA)
     pygame.draw.ellipse(s, (6, 10, 22, 120), s.get_rect())
-    surface.blit(s, (sx - r, sy + feet - r // 2))
+    surface.blit(s, (sx - r, sy + FEET - r // 2))
 
 
 def draw_sword(surface, start, end, golden=False, heavy=False, lift=0):
@@ -190,7 +138,7 @@ def draw_sword(surface, start, end, golden=False, heavy=False, lift=0):
                  (start[0] - r * SCALE, start[1] - r * SCALE - lift))
 
 
-def draw_shield(surface, x, y, color, rim, zoom=1):
+def draw_shield(surface, x, y, color, rim):
     def dark(c, f): return [int(v * f) for v in c]
     s = pygame.Surface((18, 18), pygame.SRCALPHA)
     for r, c in ((8, OUTLINE), (7, dark(rim, 0.5)), (6, dark(color, 0.72))):
@@ -199,14 +147,14 @@ def draw_shield(surface, x, y, color, rim, zoom=1):
         pygame.draw.line(s, dark(color, 0.5), (px, 5), (px, 13))
     pygame.draw.circle(s, (150, 164, 186), (9, 9), 2)       # iron boss
     s.set_at((8, 8), (228, 238, 248))
-    surface.blit(pygame.transform.scale(s, (int(36 * zoom), int(36 * zoom))), (x - int(18 * zoom), y - int(26 * zoom)))
+    surface.blit(pygame.transform.scale(s, (36, 36)), (x - 18, y - 26))
 
 
-def draw_hammer(surface, start, end, golden=False, px=SCALE):
+def draw_hammer(surface, start, end, golden=False):
     dx, dy = end[0] - start[0], end[1] - start[1]
     length = math.hypot(dx, dy) or 1
     dx /= length; dy /= length
-    length = max(length, 24) / px
+    length = max(length, 24) / SCALE
     r = int(length) + 10
     s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
     def at(along, side=0): return (round(r + dx * along - dy * side), round(r + dy * along + dx * side))
@@ -218,16 +166,16 @@ def draw_hammer(surface, start, end, golden=False, px=SCALE):
     block(length - 8, length - 1, 8, (255, 236, 150) if golden else (142, 152, 172))
     pygame.draw.line(s, (255, 250, 214) if golden else (196, 206, 220), at(length - 1, 7), at(length - 1, -7))
     pygame.draw.line(s, (206, 160, 78), at(length - 5, 8), at(length - 5, -8))
-    surface.blit(pygame.transform.scale(s, (r * 2 * px, r * 2 * px)),
-                 (start[0] - r * px, start[1] - r * px))
+    surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
+                 (start[0] - r * SCALE, start[1] - r * SCALE))
 
 
-def draw_axe(surface, start, end, golden=False, edge=1, px=SCALE):
+def draw_axe(surface, start, end, golden=False, edge=1):
     """War axe: wooden shaft, one broad curved blade and a spike behind it. edge: side of the blade, 1 or -1."""
     dx, dy = end[0] - start[0], end[1] - start[1]
     length = math.hypot(dx, dy) or 1
     dx /= length; dy /= length
-    length = max(length, 24) / px
+    length = max(length, 24) / SCALE
     r = int(length) + 14
     s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
     def at(along, side=0): return (round(r + dx * along - dy * side * edge), round(r + dy * along + dx * side * edge))
@@ -246,17 +194,12 @@ def draw_axe(surface, start, end, golden=False, edge=1, px=SCALE):
         pygame.draw.polygon(s, steel, shape)
     pygame.draw.lines(s, light, False, shapes[0][2:7], 2)   # the sharpened edge
     pygame.draw.line(s, (206, 160, 78), at(head - 2, 1), at(head + 2, 1), 2)
-    surface.blit(pygame.transform.scale(s, (r * 2 * px, r * 2 * px)),
-                 (start[0] - r * px, start[1] - r * px))
+    surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
+                 (start[0] - r * SCALE, start[1] - r * SCALE))
 
 
-def draw_held(surface, key, grip, tip, fist, golden=False, edge=1, new=False):
+def draw_held(surface, key, grip, tip, fist, golden=False, edge=1):
     """A weapon with the hand that holds it closed around the grip. edge: which way an axe cuts."""
-    if new:
-        if key == "hammer": draw_hammer(surface, grip, tip, golden, px=3)
-        elif key == "axe":  draw_axe(surface, grip, tip, golden, edge, px=3)
-        else:               soft_player.draw_sword(surface, grip, tip, golden, heavy=key == "greatsword")
-        return soft_player.draw_fist(surface, grip)
     if key == "hammer":
         draw_hammer(surface, grip, tip, golden)
     elif key == "axe":
@@ -403,7 +346,6 @@ class Crack:
 class Rubble:
     """Clods of earth that fly up, bounce once and are gone."""
     def __init__(self, x, y, amount, force):
-        self.x, self.y = x, y
         self.tick = 0
         self.bits = []
         for _ in range(amount):
@@ -562,8 +504,6 @@ def slash_spot(angle, side):
     return max(0.0, min(last, (side * angle + 120) / 240 * last))
 
 
-def slash_frame(angle, side): return round(slash_spot(angle, side))
-
 
 class Walker:
     """Walk phase that follows distance travelled, so feet do not slide."""
@@ -598,18 +538,17 @@ def draw_ground(surface, cam_x, cam_y, width, height):
     surface.set_clip(old)
 
 
-def draw_tree(surface, tx, ty, size, cam_x, cam_y, zoom=1):
+def draw_tree(surface, tx, ty, size, cam_x, cam_y):
     seed    = (tx * 7349 + ty * 9151) % 97
     variant = 3 if seed % 11 == 0 else seed % 3             # variant 3 = rare autumn tree
-    key     = ("tree", size, variant, zoom)
+    key     = ("tree", size, variant)
     if key not in _cache:
         img = _sheet(f"tree_{min(size, 2)}_{variant}")
         f   = SCALE if size <= 2 else size
-        _cache[key] = pygame.transform.scale(img, (int(img.get_width() * f * zoom), int(img.get_height() * f * zoom)))
+        _cache[key] = pygame.transform.scale(img, (img.get_width() * f, img.get_height() * f))
     img = _cache[key]
-    x = tx * TILE - cam_x + size * TILE // 2 - img.get_width() / zoom // 2
-    y = (ty + size) * TILE - cam_y + 6 * size - img.get_height() / zoom
-    surface.blit(img, (math.ceil(x * zoom), math.ceil(y * zoom)))
+    surface.blit(img, img.get_rect(midbottom=(tx * TILE - cam_x + size * TILE // 2,
+                                              (ty + size) * TILE - cam_y + 6 * size)))
 
 
 def _light_disc(r, color):
@@ -625,16 +564,14 @@ def _light_disc(r, color):
 
 def draw_night(surface, cam_x, cam_y, tick, lights):
     """Darken the world and add warm light. lights = [(x, y, (radius, color))]."""
-    if "night" not in _cache:                               # small map of the light, and the same at full size
-        _cache["night"] = (pygame.Surface((VIEW_W // 4, VIEW_H // 4)), pygame.Surface((int(VIEW_W * ZOOM), int(VIEW_H * ZOOM))))
-    dark, large = _cache["night"]
+    dark    = pygame.Surface((SCREEN_W // 4, SCREEN_H // 4))
     dark.fill(NIGHT)
     flicker = int(math.sin(tick * 0.09) * 1.5 + math.sin(tick * 0.23))
     for x, y, (r, color) in lights:
         r += flicker
         dark.blit(_light_disc(r, color), ((x - cam_x) // 4 - r, (y - cam_y) // 4 - r),
                   special_flags=pygame.BLEND_RGB_ADD)
-    surface.blit(pygame.transform.scale(dark, large.get_size(), large), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+    surface.blit(pygame.transform.scale(dark, (SCREEN_W, SCREEN_H)), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
 
 
 def draw_fireflies(surface, cam_x, cam_y, tick, map_w, map_h):
@@ -644,4 +581,4 @@ def draw_fireflies(surface, cam_x, cam_y, tick, map_w, map_h):
             continue
         x = i * 397 % (map_w * TILE) + math.sin(t * 1.7) * 40 - cam_x
         y = i * 211 % (map_h * TILE) + math.cos(t * 1.3) * 30 - cam_y
-        surface.fill((226, 240, 140), (int(int(x) // 2 * 2 * ZOOM), int(int(y) // 2 * 2 * ZOOM), int(2 * ZOOM), int(2 * ZOOM)))
+        surface.fill((226, 240, 140), (int(x) // 2 * 2, int(y) // 2 * 2, 2, 2))

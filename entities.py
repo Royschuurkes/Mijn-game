@@ -8,8 +8,9 @@ from stance import Stance, reaction, REACTIONS, UNSHAKEABLE, BROKEN_DAMAGE, BROK
 from enemy_defs import get_enemy
 from boss_defs import get_boss
 from armor import armor_mod, armor_add
-from character import COILS, SLASH
+from character import ANIMS, COILS, SLASH
 import graphics
+import puppet
 import sound
 
 
@@ -161,10 +162,9 @@ class Player:
         self.tick = 0
 
         # Sprite animation
-        self.walker     = graphics.Walker(self.x, self.y)
+        self.body       = puppet.Stranger()
         self.anim_state = "idle"
         self.anim_tick  = 0
-        graphics.set_outfit(save.get("armor"))
 
     # ── Properties ────────────────────────────────────────────────────────────
     @property
@@ -650,11 +650,12 @@ class Player:
             return True
         self.hit_flash_timer = 8
         self.flinch_cooldown = FLINCH_CD_PLAYER
+        knx, kny = normalize(self.x - from_x, self.y - from_y)
+        self.body.push(knx * 2, kny * 2)
         if self._hyper_armor():
             return True
         self._stop_move()
         self.attack_buffer = self.dodge_buffer = self.special_buffer = 0
-        knx, kny = normalize(self.x - from_x, self.y - from_y)
         self.flinch_timer = FLINCH_PLAYER
         self.flinch_dx    = knx * knockback
         self.flinch_dy    = kny * knockback
@@ -797,8 +798,6 @@ class Player:
         """What to show: (animation, frame, facing x, y, blade angle, blade pitch, exact).
         The angle is relative to where he faces. Pitch: 0 = level, 90 = straight up, 132 = over
         the head, below 0 = pointing down. exact: show it like this, otherwise glide towards it."""
-        self.walker.update(self.x, self.y)
-        step   = int(self.walker.phase)
         moving = math.hypot(self.move_dx, self.move_dy) > 0.1
         two    = self._weapon().get("two_handed", False)
         fx, fy = self.fx, self.fy
@@ -824,47 +823,47 @@ class Player:
         self.anim_state = state
         t = self.anim_tick
 
-        if state == "death":  return "death", min(5, t // 6), fx, fy, None, 0, True
+        if state == "death":  return "death", min(5, t / 6), fx, fy, None, 0, True
         if state == "hurt":   return "hurt", 0, fx, fy, 70, -25 if self.stunned else 20, False
-        if state == "dash":   return "dash", t // 5, fx, fy, 165, 5, False
+        if state == "dash":   return "dash", min(1, t / 5), fx, fy, 165, 5, False
         if state == "smash":  return "smash", 0, fx, fy, 0, -12, True
-        if state == "block":  return "block", 1 + step % 8 if moving else 0, fx, fy, -80, 38, False
+        if state == "block":  return "block", 0, fx, fy, -80, 38, False
         if state == "windup":
             shake = math.sin(self.tick * 1.9) * 4 if self.charging and self.charging >= m["charge"] else 0
-            if anim in ("overhead", "leap"): return "chop", min(1, t // 3), fx, fy, shake, 132, False
+            if anim in ("overhead", "leap"): return "chop", min(1, t / 3), fx, fy, shake, 132, False
             if anim in COILS:                        # straight out of another blow he skips the first frame
-                index = min(COILS[anim] - 1, t // 3 + (self.chained and t > 0))
+                index = min(COILS[anim] - 1, t / 3 + (self.chained and t > 0))
                 return anim, index, fx, fy, *(self._cross(0) if anim == "cross" else (0, 0)), False
             back = -self._side() * (self.SPIN_FROM if anim == "spin" else self.arc_from)
             if anim in TILT:
-                index = graphics.slash_frame(back, self._side()) if self.chained or t > 1 else SLASH + 2
+                index = graphics.slash_spot(back, self._side()) if self.chained or t > 1 else SLASH + 2
             else:
-                index = graphics.slash_frame(back * min(1, (t + 2) / 4), self._side())
+                index = graphics.slash_spot(back * min(1, (t + 2) / 4), self._side())
             return slash, index, fx, fy, back + shake, self._pitch(back), False
         if state == "swing":
             head, prog = self._heading()
             if anim in ("overhead", "leap"):         # an overhead blow lands halfway, a leap at the very end
                 down = min(1.0, prog * 2) if anim == "overhead" else max(0.0, prog - 0.7) / 0.3
-                index = 1 if down < 0.2 else 2 if down < 0.55 else 3 if down < 0.95 else 4
+                index = 1 + (down / 0.7 * 2 if down < 0.7 else 2 + (down - 0.7) / 0.3)
                 return "chop", index, fx, fy, 0, lerp(132, -8, down ** 1.5), True
             if anim == "cross":
-                return anim, 1 + round(self._cross_time(prog) * 3), fx, fy, *self._cross(prog), True
+                return anim, 1 + self._cross_time(prog) * 3, fx, fy, *self._cross(prog), True
             if anim == "pounce":                     # flies stretched out, lands on his front foot
-                return anim, 4 if not self.lunging else 2 if prog < 0.12 else 3, fx, fy, 0, 0, True
+                return anim, 4 if not self.lunging else 2 + min(1, prog * 5), fx, fy, 0, 0, True
             if anim in COILS:
-                return anim, COILS[anim] + min(2, int(prog * 7)), fx, fy, 0, 0, True
+                return anim, COILS[anim] + min(2, prog * 7), fx, fy, 0, 0, True
             if anim == "spin":                       # the whole body turns along
                 rel  = lerp(-self.SPIN_FROM, 60, prog)
                 turn = math.radians(head - rel)
-                return slash, graphics.slash_frame(rel, 1), math.cos(turn), math.sin(turn), rel, 0, True
+                return slash, graphics.slash_spot(rel, 1), math.cos(turn), math.sin(turn), rel, 0, True
             rel = head - math.degrees(math.atan2(fy, fx))
-            return slash, graphics.slash_frame(rel, self._side()), fx, fy, rel, self._pitch(rel), True
+            return slash, graphics.slash_spot(rel, self._side()), fx, fy, rel, self._pitch(rel), True
         if state == "follow":
             if self._side():
                 rel = self._side() * self._follow_angle()
-                return slash, graphics.slash_frame(rel, self._side()), fx, fy, rel, self._pitch(rel), True
+                return slash, graphics.slash_spot(rel, self._side()), fx, fy, rel, self._pitch(rel), True
             if anim in ("stab", "stabl"):            # out and straight back again
-                return anim, COILS[anim] + (2 if after < 2 else 1 if after < 4 else 0), fx, fy, 0, 0, True
+                return anim, COILS[anim] + max(0, 2 - after / 2), fx, fy, 0, 0, True
             if anim in COILS:
                 return anim, COILS[anim] + 2, fx, fy, *(self._cross(1) if anim == "cross" else (0, 0)), True
             return ("chop", 4, fx, fy, 0, -8, True)
@@ -872,9 +871,9 @@ class Player:
         rest = (5, 122) if two else (18, -38)
         if state == "settle":
             sheet = slash if self._side() else anim if anim in COILS else "chop"
-            first = SLASH if self._side() else graphics.frame_count("player", sheet) - 2
-            return (sheet, first + (after - follow) * 2 // self.SETTLE, fx, fy, *rest, False)
-        return (state, step if state == "walk" else t // 14, fx, fy, *rest, False)
+            first = SLASH if self._side() else len(ANIMS[sheet]) - 2
+            return (sheet, first + min(1, (after - follow) * 2 / self.SETTLE), fx, fy, *rest, False)
+        return ("idle", t / 14, fx, fy, *rest, False)
 
     def _cross_time(self, prog):
         """How far both blades are in a cross cut: slow, then through all at once."""
@@ -894,12 +893,22 @@ class Player:
         ready = (150, -10, False) if self.kind == "lunge" else (24, 12, False)      # the other one waits its turn
         return {hand: (yaw, pitch, exact), -hand: (-hand * ready[0], *ready[1:])}
 
+    def _hand(self, side):
+        """Where a hand is on screen, compared to the player: (x, y, depth)."""
+        x, y, depth = self.body.hand(side)
+        wide, high  = (1 + (v - 1) * graphics.SQUASH for v in (self.scale_x, self.scale_y))
+        return x * wide, graphics.FEET + y * high, depth
+
     def draw(self, surface, cam_x, cam_y):
-        """surface has ZOOM pixels for every pixel of the world."""
-        sx, sy = int((int(self.x) - cam_x) * ZOOM), int((int(self.y) - cam_y) * ZOOM)
+        sx, sy = int(self.x - cam_x), int(self.y - cam_y)
         shield = self._shield()
         off    = self._off_weapon()
-        anim, index, fx, fy, yaw, pitch, exact = self._pose()
+        anim, spot, fx, fy, yaw, pitch, exact = self._pose()
+        lift   = self._lift()
+        moving = self.anim_state in ("walk", "block") and math.hypot(self.move_dx, self.move_dy) > 0.1
+        clock  = self.tick if self.alive else self.tick + 1 + self.anim_tick        # he still falls when time is up
+        self.body.wear(self.save.get("armor"))
+        self.body.update(clock, self.x, self.y, lift, anim, spot, fx, fy, exact, moving, self.sprinting)
 
         glow = None
         if self.alive and self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
@@ -907,9 +916,7 @@ class Player:
         elif self.stunned and (self.stun_timer // 4) % 2 == 0:
             glow = (110, 80, 0)
 
-        height = self._lift()                        # in the world, lift = the same on screen
-        lift   = int(height * ZOOM)
-        graphics.draw_shadow(surface, sx, sy, int((17 if height < 20 else 13) * ZOOM), int(graphics.FEET * ZOOM))
+        graphics.draw_shadow(surface, sx, sy, 17 if lift < 20 else 13)
 
         full   = bool(self.charging and self.charging >= self.move["charge"])
         parts  = []                                  # (depth, draw): behind or in front of the body
@@ -928,50 +935,42 @@ class Player:
             blade[0] += angle_diff(blade[0], yaw) * speed
             blade[1] += (pitch - blade[1]) * speed
             yaw, pitch = math.degrees(math.atan2(fy, fx)) + blade[0], blade[1]
-            hx, hy, depth = graphics.hand("player", anim, index, fx, fy, side, *size)
+            hx, hy, depth = self._hand(side)
             grip   = (sx + hx, sy + hy - lift)
-            tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"] * ZOOM)
+            tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
-            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full, edge=self.edge, new=NEW_ART)))
+            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full, edge=self.edge)))
         if shield and yaw is not None:
-            hx, hy, depth = graphics.hand("player", anim, index, fx, fy, -1, *size)
+            hx, hy, depth = self._hand(-1)
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
-                surface, int(sx + hx), int(sy + hy - lift + 8 * ZOOM), shield["color"], shield["color_rim"], ZOOM)))
+                surface, int(sx + hx), int(sy + hy - lift + 8), shield["color"], shield["color_rim"])))
 
-        image = graphics.frame("player", anim, index, fx, fy)
+        image = self.body.picture()
         if self.lunging:
-            self.ghosts.append([self.x, self.y - height, image, 130])
+            self.ghosts.append([self.x, self.y - lift, image, 130])
         for ghost in self.ghosts:
-            graphics.draw_ghost(surface, ghost[2], (ghost[0] - cam_x) * ZOOM, (ghost[1] - cam_y) * ZOOM, ghost[3])
+            graphics.draw_ghost(surface, ghost[2], ghost[0] - cam_x, ghost[1] - cam_y, ghost[3])
             ghost[3] -= 13
         self.ghosts = [g for g in self.ghosts if g[3] > 0]
 
         for depth, draw in parts:
             if depth < 0: draw()
-        cape = None
-        if NEW_ART and self.alive:
-            cape = graphics.soft_player.cloth(self.tick, self.x, self.y, height, anim, index, fx, fy)
-            back = graphics.soft_player.cloth_in_front(fx, fy)
-        if cape and not back:
-            graphics.draw_sprite(surface, cape, sx, sy - lift, *size)
         graphics.draw_sprite(surface, image, sx, sy - lift, *size, glow)
-        if cape and back:
-            graphics.draw_sprite(surface, cape, sx, sy - lift, *size)
         for depth, draw in sorted((p for p in parts if p[0] >= 0), key=lambda p: p[0]):
             draw()
 
         if self.alive and (self.swing_timer or self._follow_age() < self.TRAIL):
             self._draw_trail(surface, sx, sy)
         elif full:
-            graphics.draw_glint(surface, *tip, (0.4 + 0.15 * math.sin(self.tick * 0.5)) * ZOOM)
+            graphics.draw_glint(surface, *tip, 0.4 + 0.15 * math.sin(self.tick * 0.5))
         if self.stunned:
-            graphics.draw_stars(surface, sx, sy - int(48 * ZOOM if NEW_ART else 40), 15 * ZOOM)
+            graphics.draw_stars(surface, sx, sy - 40, 15)
 
     TRAIL = 5               # frames the streak of a swing takes to fade
 
     def _draw_trail(self, surface, sx, sy):
         m      = self.move
-        length = reach(self._striking(), m) * ZOOM
+        length = reach(self._striking(), m)
         heavy  = self._is_finisher() or self._weapon()["impact"] >= 3
         fh     = math.degrees(math.atan2(self.fy, self.fx))
         if self.swing_timer:
@@ -993,23 +992,22 @@ class Player:
             hand  = m.get("hand", 1)                 # with two weapons the streak is beside the middle
             sides = (-hand,) if hand else (-1, 1)
             for side in sides if self._off_weapon() else (0,):
-                ox, oy = self.fy * side * 7 * ZOOM, -self.fx * side * 7 * 0.74 * ZOOM
-                graphics.draw_stab(surface, sx + ox, sy + oy - self._lift() * ZOOM, self.fx, self.fy, length, prog)
+                ox, oy = self.fy * side * 7, -self.fx * side * 7 * 0.74
+                graphics.draw_stab(surface, sx + ox, sy + oy - self._lift(), self.fx, self.fy, length, prog)
         elif m["anim"] == "overhead" and 0.5 <= prog and self.swing_timer:
             bx, by = self.blast_spot()
-            graphics.draw_shockwave(surface, int(sx + (bx - self.x) * ZOOM), int(sy + (by - self.y) * ZOOM),
-                                    m["blast"] * ZOOM * min(1.0, 0.5 + (prog - 0.5) * 2), int(230 * (1.2 - prog)))
+            graphics.draw_shockwave(surface, int(sx + bx - self.x), int(sy + by - self.y),
+                                    m["blast"] * min(1.0, 0.5 + (prog - 0.5) * 2), int(230 * (1.2 - prog)))
 
     def _cross_path(self, sx, sy, side, prog):
         """(hand, tip) of one weapon along the last part of a cross cut."""
         path   = []
         fh     = math.degrees(math.atan2(self.fy, self.fx))
-        length = (self._weapon() if side > 0 else self._off_weapon() or self._weapon())["length"] * ZOOM
+        length = (self._weapon() if side > 0 else self._off_weapon() or self._weapon())["length"]
         for i in range(15):
             p    = lerp(max(0.0, prog - 0.6), prog, i / 14)
-            spot = 1 + self._cross_time(p) * 3
-            a, b = (graphics.hand("player", "cross", n, self.fx, self.fy, side) for n in (int(spot), min(4, int(spot) + 1)))
-            grip = (sx + lerp(a[0], b[0], spot % 1), sy + lerp(a[1], b[1], spot % 1))
+            x, y, _ = self.body.hand_at("cross", 1 + self._cross_time(p) * 3, side)
+            grip = (sx + x, sy + graphics.FEET + y)
             yaw, pitch = self._cross(p)
             path.append((grip, graphics.blade_tip(grip, fh + side * yaw, pitch, length)))
         return path
@@ -1021,10 +1019,9 @@ class Player:
         start = end - max(-150, min(150, end - start))
         for i in range(15):
             rel  = lerp(start, end, i / 14)
-            spot = graphics.slash_spot(rel, self._side())
-            a, b = (graphics.hand("player", self._sheet(), n, self.fx, self.fy, 1) for n in (int(spot), min(SLASH - 1, int(spot) + 1)))
-            grip = (sx + lerp(a[0], b[0], spot % 1), sy + lerp(a[1], b[1], spot % 1))
-            path.append((grip, graphics.blade_tip(grip, fh + rel, self._pitch(rel), self._weapon()["length"] * ZOOM)))
+            x, y, _ = self.body.hand_at(self._sheet(), graphics.slash_spot(rel, self._side()), 1)
+            grip = (sx + x, sy + graphics.FEET + y)
+            path.append((grip, graphics.blade_tip(grip, fh + rel, self._pitch(rel), self._weapon()["length"])))
         return path
 
     def draw_status(self, surface, cam_x, cam_y):
@@ -1576,7 +1573,7 @@ class Enemy:
             if self.aim_timer > 0:
                 anim, index = "aim", 3 * (1 - self.aim_timer / (self.edef["aim_frames"] + 1))
         elif self.anim_timer > 0:
-            anim, index = "swing", graphics.slash_frame(self._swing_angle(), 1)
+            anim, index = "swing", round(graphics.slash_spot(self._swing_angle(), 1))
         return who, anim, index
 
     def _swing_angle(self):

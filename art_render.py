@@ -1,7 +1,7 @@
 # art_render.py - Generates all pixel art. Run:  python art_render.py
-# Only part of it (faster):  python art_render.py wolf   (or: bear, archer, swordsman, warden, player, world)
+# Only part of it (faster):  python art_render.py wolf   (or: bear, archer, swordsman, warden, world)
 #
-# Shapes live in character.py (player) and enemy_art.py (enemies); trees and ground are here.
+# Shapes live in enemy_art.py; trees and ground are here. The player has no pictures: puppet.py draws him live.
 # Idea: every creature is a simple 3D puppet made of balls and cones. We "photograph"
 # it from 16 directions at low resolution, with few colours and a dark outline.
 # That gives pixel art that always matches the 360-degree controls.
@@ -44,10 +44,9 @@ MAT = {
 }
 
 # ---------------------------------------------------------------- renderer
-def cone(a, b, ra, rb, m): return ("k", np.array(a, float), np.array(b, float), ra, rb, m)
+def cone(a, b, ra, rb, m): return ("k", a, b, ra, rb, m)
 def ball(c, r, m):
-    r = (r, r, r) if np.isscalar(r) else r
-    return ("b", np.array(c, float), np.array(r, float), m)
+    return ("b", c, r if isinstance(r, tuple) else (r, r, r), m)
 
 def distance(p, q):
     if q[0] == "k":
@@ -68,6 +67,7 @@ def render_layer(prims, angle, W=72, H=72, ground=46, noise=0.0):
     grain = np.random.default_rng(3).normal(0, noise, (H, W)) if noise else None
     rgb = np.zeros((H, W, 3), np.uint8); depth = np.full((H, W), 999.)
     for q in prims:
+        q = (q[0], np.array(q[1], float), np.array(q[2], float), *q[3:])
         if q[0] == "k": a, b, rad = R @ q[1], R @ q[2], max(q[3], q[4])
         else: a = b = R @ q[1]; rad = q[2].max()
         m = (a + b) / 2; rad += np.linalg.norm(a - b) / 2 + .5
@@ -98,13 +98,6 @@ def render_layer(prims, angle, W=72, H=72, ground=46, noise=0.0):
         l = n @ light + np.clip(p[:, 2] / 120, 0, .12)
         if noise: l += grain[ys, xs]
         rgb[ys, xs] = np.array(MAT[q[-1]])[np.digitize(l, [.12, .52, .86])]; depth[ys, xs] = t
-    return rgb, depth
-
-def stack_layers(layers):
-    """Merge (colour, depth) layers: the closest wins. Works on one frame or a whole batch."""
-    rgb, depth = layers[0][0].copy(), layers[0][1].copy()
-    for r2, d2 in layers[1:]:
-        front = d2 < depth; rgb[front] = r2[front]; depth[front] = d2[front]
     return rgb, depth
 
 def finish(rgb, depth):
@@ -168,9 +161,6 @@ def build(task):
         m, v = rest; img = tree(m, v); name = f"tree_{m}_{v}"
     elif kind == "ground":
         img = ground(); name = "ground"
-    elif kind == "player":
-        import character
-        character.save_sheet(*rest, OUT); return
     else:
         import enemy_art                       # one row per direction, one column per frame
         who, anim = rest[0].split("_", 1); size = enemy_art.ENEMIES[who][2]; name = rest[0]
@@ -180,11 +170,9 @@ def build(task):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    import character, enemy_art
+    import enemy_art
     tasks = [("anim", f"{n}_{a}") for n, (_, anims, _) in enemy_art.ENEMIES.items() for a in anims]
-    tasks += [("player", f"player_{l}_{a}") for l in character.LAYERS for a in character.ANIMS]
     if len(sys.argv) > 1: tasks = [t for t in tasks if any(a in str(t[1]) for a in sys.argv[1:])]   # e.g. art_render.py wolf
-    tasks.sort(key=lambda t: t[0] == "player")   # biggest jobs first
     if len(sys.argv) < 2 or "world" in sys.argv:
         tasks += [("tree", m, v) for m in (1, 2) for v in range(4)] + [("ground",)]
     with Pool(max(1, (os.cpu_count() or 2) * 5 // 8)) as pool:   # leave cores free for other work

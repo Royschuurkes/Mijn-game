@@ -4,6 +4,7 @@ from constants import *
 from weapons import WEAPONS
 from armor import ARMOR, owns_armor
 import graphics
+import puppet
 
 # Hub-local tile types
 STONE     = 4
@@ -60,7 +61,7 @@ class HubScene:
         self.player_y = float((HUB_H - 3) * TILE)
         self.fx = 0.0; self.fy = -1.0
         self.walker = graphics.Walker(self.player_x, self.player_y)
-        graphics.set_outfit(save.get("armor"))
+        self.body   = puppet.Stranger()
         self.font_s = pygame.font.SysFont("monospace", 15)
         self.font_m = pygame.font.SysFont("monospace", 20)
         self.font_g = pygame.font.SysFont("monospace", 28, bold=True)
@@ -405,9 +406,11 @@ class HubScene:
         ssx = int(self.player_x - cam_x)
         ssy = int(self.player_y - cam_y)
         self.walker.update(self.player_x, self.player_y)
-        anim, index = ("walk", self.walker.phase) if self.walker.walking else ("idle", self.tick // 14)
+        self.body.wear(self.save.get("armor"))
+        self.body.update(self.tick, self.player_x, self.player_y, 0, "idle", self.tick / 14, self.fx, self.fy,
+                         running=self.walker.walking)
         graphics.draw_shadow(self.screen, ssx, ssy, 17)
-        graphics.draw_sprite(self.screen, graphics.frame("player", anim, index, self.fx, self.fy), ssx, ssy)
+        graphics.draw_sprite(self.screen, self.body.picture(), ssx, ssy)
 
         self.draw_hud()
         if self.shop_active:

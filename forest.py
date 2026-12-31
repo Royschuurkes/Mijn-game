@@ -92,18 +92,11 @@ class ForestScene(BaseLevel):
     def _draw_tiles(self, surface, cam_x, cam_y):
         graphics.draw_ground(surface, cam_x, cam_y, self.map_w * TILE, self.map_h * TILE)
 
-    def _trees_before(self, surface, cam_x, cam_y, x, y):
-        """New art: the trees that can hide a player at (x, y), in full detail."""
-        return [((ty + size) * TILE - 8,
-                 lambda tx=tx, ty=ty, size=size: graphics.draw_tree(surface, tx, ty, size, cam_x, cam_y, ZOOM))
-                for tx, ty, size in self.trees
-                if y < (ty + size) * TILE - 8 < y + 90 * size and abs((tx + size / 2) * TILE - x) < 60 + 45 * size]
-
     def _tall_objects(self, surface, cam_x, cam_y):
         return [((ty + size) * TILE - 8,
                  lambda tx=tx, ty=ty, size=size: graphics.draw_tree(surface, tx, ty, size, cam_x, cam_y))
                 for tx, ty, size in self.trees
-                if -160 < tx * TILE - cam_x < VIEW_W + 60 and -160 < ty * TILE - cam_y < VIEW_H + 160]
+                if -160 < tx * TILE - cam_x < SCREEN_W + 60 and -160 < ty * TILE - cam_y < SCREEN_H + 160]
 
     def _draw_light(self, surface, cam_x, cam_y):
         fires = list(self.campfire_positions)

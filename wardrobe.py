@@ -15,6 +15,7 @@ import armor
 import art_render
 import character
 import enemy_art
+import puppet
 import pygame
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,9 +57,10 @@ class Wardrobe:
         self.stamps  = self.file_stamps()
         self.clear()
 
-    # ── Rendering: at most one layer per frame keeps the window responsive ───
+    # ── Rendering: enemies at most one picture per frame, the player is live ──
     def clear(self):
-        self.layers, self.images = {}, {}
+        self.images = {}
+        self.body, self.sides = puppet.Stranger(), {}; self.x = self.y = 0.0       # the player: large, and small from every side
         self.others = {n: anims for n, (_, anims, _) in enemy_art.ENEMIES.items()}
 
     def frame_size(self, who):
@@ -66,26 +68,25 @@ class Wardrobe:
         return size, size, size * art_render.GROUND
 
     def anims(self): return character.ANIMS if self.who == "player" else self.others[self.who]
-    def parts(self): return tuple(character.layers_for(self.outfit)) if self.who == "player" else (None,)
-    def key(self, i, d, anim=None): return (self.who, self.parts(), anim or self.anim, i, d)
+    def key(self, i, d, anim=None): return (self.who, anim or self.anim, i, d)
 
     def render(self, key):
-        who, parts, anim, i, d = key
-        for part in parts:
-            k = (who, part, anim, i, d)
-            if k not in self.layers:
-                if part:
-                    self.layers[k] = character.layer_frame(part, anim, i, d)
-                else:
-                    self.layers[k] = art_render.render_layer(enemy_art.frames(who, anim)[i], d * math.tau / art_render.DIRS,
-                                                             *self.frame_size(who))
-                return
-        img = art_render.finish(*art_render.stack_layers([self.layers[(who, p, anim, i, d)] for p in parts]))
+        who, anim, i, d = key
+        img = art_render.render(enemy_art.frames(who, anim)[i], d * math.tau / art_render.DIRS, *self.frame_size(who))
         self.images[key] = pygame.image.frombuffer(img.tobytes(), (img.shape[1], img.shape[0]), "RGBA").convert_alpha()
+
+    def live(self, body, tick, d, anim, spot):
+        """The player as the game draws him. While walking he covers ground."""
+        angle = d * math.tau / art_render.DIRS
+        run   = anim == "walk"
+        self.x += math.cos(angle) * 3 * run; self.y += math.sin(angle) * 3 * run
+        body.wear(self.outfit)
+        body.update(tick, self.x, self.y, 0, "idle" if run else anim, spot, math.cos(angle), math.sin(angle), running=run)
+        return body.picture()
 
     # ── Live reload ──────────────────────────────────────────────────────────
     def file_stamps(self):
-        return [os.path.getmtime(os.path.join(HERE, n)) for n in ("art_render.py", "character.py", "enemy_art.py", "armor.py")]
+        return [os.path.getmtime(os.path.join(HERE, n)) for n in ("art_render.py", "character.py", "puppet.py", "enemy_art.py", "armor.py")]
 
     def report(self): self.error = traceback.format_exc().strip().splitlines()[-1]
 
@@ -98,7 +99,7 @@ class Wardrobe:
             return
         self.stamps = stamps
         try:
-            for module in (armor, art_render, character, enemy_art):
+            for module in (armor, art_render, character, puppet, enemy_art):
                 importlib.reload(module)
             self.clear()
             self.error = ""
@@ -155,10 +156,14 @@ class Wardrobe:
         view = pygame.Rect(228, 20, 432, 432)
         pygame.draw.rect(s, (46, 66, 60), view, border_radius=8)
         pygame.draw.ellipse(s, (34, 50, 50), (view.centerx - 66, 268, 132, 58))
-        img = self.images.get(self.key(int(self.time) % len(self.anims()[self.anim]), self.direction)) or self.last
-        if img:
-            self.last = img
-            s.blit(pygame.transform.scale(img, view.size), view)
+        if self.who == "player":
+            img = pygame.transform.scale_by(self.live(self.body, self.tick, self.direction, self.anim, self.time), 3)
+            s.set_clip(view); s.blit(img, img.get_rect(center=view.center)); s.set_clip(None)
+        else:
+            img = self.images.get(self.key(int(self.time) % len(self.anims()[self.anim]), self.direction)) or self.last
+            if img:
+                self.last = img
+                s.blit(pygame.transform.scale(img, view.size), view)
         self.button("<", 238, 412, 40, lambda: self.turn(1))
         self.button("Turn", 394, 412, 100, self.toggle_turning, self.turning)
         self.button(">", 610, 412, 40, lambda: self.turn(-1))
@@ -166,10 +171,13 @@ class Wardrobe:
         # Eight sides at in-game size
         self.text("At in-game size:", 228, 462, C_DIM, self.small)
         step = 2 if self.who == "player" or self.frame_size(self.who)[0] <= 90 else 4   # big creatures: four sides
+        if self.who == "player":                        # one side per frame
+            j = self.tick % 8 * 2
+            self.sides[j] = self.live(puppet.Stranger(), 0, j, "idle", 0)
         for j in range(0, art_render.DIRS, step):
-            img = self.images.get(self.key(0, j, "idle"))
+            img = self.sides.get(j) if self.who == "player" else self.images.get(self.key(0, j, "idle"))
             if img:
-                img = pygame.transform.scale_by(img, 2)
+                if self.who != "player": img = pygame.transform.scale_by(img, 2)
                 s.blit(img, img.get_rect(midbottom=(228 + (j + step / 2) * 27, 600 + (img.get_width() - 144) // 3)))
 
         self.text("Equipment", 690, 20, C_GOLD, self.title)
@@ -214,6 +222,19 @@ class Wardrobe:
             self.reload()
         n = len(self.anims()[self.anim])
         i = int(self.time) % n
+        if self.who == "player":
+            self.time = (self.time + FPS.get(self.anim, 6) / 60) % n
+        elif self.key(i, self.direction) in self.images:    # wait for a frame, never skip one
+            self.time += FPS.get(self.anim, 6) / 60
+        if self.turning and self.tick % 12 == 0: self.turn(1)
+        if self.who != "player": self.render_next(n, i)
+        try:
+            self.draw()
+        except Exception:
+            self.report()                               # a mistake in the art code: show it and wait
+        return True
+
+    def render_next(self, n, i):
         try:
             wanted  = [self.key((i + j) % n, self.direction) for j in range(n)]
             wanted += [self.key(0, d, "idle") for d in range(0, art_render.DIRS, 2)]
@@ -221,11 +242,6 @@ class Wardrobe:
             if todo and not self.error: self.render(todo)
         except Exception:
             self.report()
-        if self.key(i, self.direction) in self.images:      # wait for a frame, never skip one
-            self.time += FPS.get(self.anim, 6) / 60
-            if self.turning and self.tick % 12 == 0: self.turn(1)
-        self.draw()
-        return True
 
     def run(self):
         while self.step(pygame.event.get()):
@@ -234,16 +250,7 @@ class Wardrobe:
 
 
 def play():
-    """Refresh sheets that are older than the art code, then start a test game."""
-    changed = max(os.path.getmtime(os.path.join(HERE, n)) for n in ("art_render.py", "character.py"))
-    old = []
-    for layer in character.layers_for(read_save().get("armor") or {}):
-        paths = [os.path.join(HERE, "sprites", f"player_{layer}_{anim}.png") for anim in character.ANIMS]
-        if any(not os.path.exists(p) or os.path.getmtime(p) < changed for p in paths):
-            old.append(f"player_{layer}_")
-    if old:
-        print("Refreshing art, one moment...")
-        subprocess.run([sys.executable, os.path.join(HERE, "art_render.py"), *old], check=True)
+    """Start a test game."""
     subprocess.run([sys.executable, os.path.join(HERE, "main.py"), "--test"], cwd=HERE)
 
 

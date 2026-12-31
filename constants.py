@@ -1,13 +1,8 @@
 # constants.py - Constants, save/load, stat calculations
-import json, os, copy, sys
+import json, os, copy
 
 SAVE_FILE = "savegame.json"
-# New art style (trial): python main.py --lab --new
-# The screen has more pixels there. The world is still measured in the old ones: ZOOM = new per old.
-NEW_ART = "--new" in sys.argv
-SCREEN_W, SCREEN_H = (1200, 800) if NEW_ART else (800, 600)
-ZOOM = 1.5 if NEW_ART else 1
-VIEW_W, VIEW_H = (800, 532) if NEW_ART else (800, 600)      # part of the world on screen
+SCREEN_W, SCREEN_H = 800, 600
 FPS  = 60
 TILE = 48
 

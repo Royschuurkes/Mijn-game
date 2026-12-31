@@ -33,7 +33,7 @@ def transform(q, f):
 def scale(q, k, wide=1.):
     """Make a creature bigger; wide stretches it sideways only."""
     v = np.array([k, k * wide, k])
-    return [("k", e[1] * v, e[2] * v, e[3] * k, e[4] * k, e[5]) if e[0] == "k" else ("b", e[1] * v, e[2] * v, e[3]) for e in q]
+    return [("k", np.array(e[1]) * v, np.array(e[2]) * v, e[3] * k, e[4] * k, e[5]) if e[0] == "k" else ("b", np.array(e[1]) * v, np.array(e[2]) * v, e[3]) for e in q]
 
 
 def topple(q, t, height, low):

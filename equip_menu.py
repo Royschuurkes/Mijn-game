@@ -3,10 +3,10 @@ import math
 
 import pygame
 
-import graphics
+import puppet
 import sound
 from armor import ARMOR, SLOTS, toggle_armor, worn
-from constants import NEW_ART, SCREEN_H, SCREEN_W
+from constants import SCREEN_H, SCREEN_W
 from items import ITEMS
 from weapons import SHIELDS, WEAPONS, equip_weapon, toggle_off_hand
 
@@ -38,6 +38,7 @@ def wrap(font, text, width):
 
 class EquipMenu:
     """Mixin for BaseLevel: everything behind the Tab key."""
+    mirror = puppet.Stranger()              # the player in the picture on the left
 
     # ── Data ─────────────────────────────────────────────────────────────────
     def _inv_items(self):
@@ -71,7 +72,6 @@ class EquipMenu:
         equipped = self._is_equipped(entry)
         if key in ARMOR:
             toggle_armor(save, key)
-            graphics.set_outfit(save["armor"])
         elif cat == "Weapon":
             equip_weapon(save, key)                     # there is always a weapon in hand
         elif cat == "Shield":
@@ -157,12 +157,9 @@ class EquipMenu:
         t     = pygame.time.get_ticks()
         angle = math.pi / 2 + math.sin(t * 0.0007) * 1.3
         pygame.draw.ellipse(s, (16, 13, 10), (LEFT_W // 2 - 52, 176, 104, 40))
-        img = graphics.frame("player", "idle", t // 230, math.cos(angle), math.sin(angle))
-        if NEW_ART:
-            graphics.draw_sprite(s, img, LEFT_W // 2, 178)
-        else:
-            s.blit(pygame.transform.scale(img, (288, 288)), (LEFT_W // 2 - 144, 10))
-        graphics.preload_step()                         # spread loading a new outfit over frames
+        self.mirror.wear(save.get("armor"))
+        self.mirror.update(t, 0, 0, 0, "idle", t / 230, math.cos(angle), math.sin(angle))
+        s.blit(pygame.transform.scale(self.mirror.picture(), (320, 320)), (LEFT_W // 2 - 160, -10))
 
         def name(source, key): return source.get(key, {}).get("name", key) if key else None
         armor = save.get("armor") or {}
