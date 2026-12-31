@@ -747,13 +747,14 @@ class BaseLevel(EquipMenu):
         """One blow lands on one target: damage, reaction, and everything you see and hear."""
         sp      = self.player
         swing   = sp.swing_timer > 0
-        heavy   = swing and sp.kind != "combo"
+        heavy   = swing and sp.big_move
         crit    = target.broken
         damage *= target.damage_factor(heavy)
         impact, stance = sp.hit_power()
         hitstop = data.get("hitstop", 2)
         dead    = target.take_damage_swing(damage * (20 if self.god_mode else 1), nx, ny, hitstop=hitstop,
-                                           hit_squash=data.get("hit_squash"), impact=impact, stance=stance)
+                                           hit_squash=data.get("hit_squash"), impact=impact, stance=stance,
+                                           knockback=data.get("knockback", 1.0))
         if sp.has_item("fire_damage") or sp.has_active_effect("fire_potion"):
             if not target.burning_timer > 0:
                 target.burning_timer = 360

@@ -2,7 +2,7 @@
 import math, random
 import pygame
 from constants import *
-from weapons import get_weapon, get_shield, reach
+from weapons import get_weapon, get_shield, reach, GUARD_STAB
 from stance import Stance, reaction, REACTIONS, UNSHAKEABLE, BROKEN_DAMAGE, BROKEN_DAMAGE_HEAVY
 from enemy_defs import get_enemy
 from boss_defs import get_boss
@@ -108,7 +108,7 @@ class Player:
 
         # The move being made. It goes: charging or windup -> swing -> recover
         self.move         = None            # move data from weapons.py
-        self.kind         = "combo"         # "combo", "charged" or "special"
+        self.kind         = "combo"         # "combo", "guard" (stab from behind a block), "charged" or "special"
         self.combo_step   = 0               # last combo hit made, 0 = start again
         self.combo_keep   = 0
         self.charging     = 0               # frames charged so far
@@ -191,10 +191,15 @@ class Player:
         """Special attack; needs the hand that would hold a shield."""
         return None if self._shield() else self._weapon().get("special")
 
+    @property
+    def big_move(self):
+        """A charged or special attack."""
+        return self.kind in ("charged", "special")
+
     def _is_finisher(self):
         """The big blows: end of the combo, charged and special attacks."""
         steps = len(self._weapon()["combo"])
-        return self.kind != "combo" or (steps > 1 and self.combo_step >= steps)
+        return self.big_move or (steps > 1 and self.combo_step >= steps)
 
     def has_item(self, key):
         return key in self.save.get("items", [])
@@ -237,7 +242,7 @@ class Player:
             self.step_in = self.SWAY_BACK           # leans back, then throws himself forward
         if self.windup:
             self.combo_keep = self.COMBO_KEEP
-            if kind != "combo" or self._is_finisher():
+            if self._is_finisher():
                 sound.play("inhale")
         else:
             self._swing()
@@ -251,10 +256,7 @@ class Player:
     def _swing(self):
         """The active part of a move, aimed at the mouse."""
         m = self.move
-        turns = 1
-        if "spins" in m:
-            low, high = m["spins"]
-            turns = low + int((high - low) * self.power + 0.01)
+        turns = m.get("spins", 1)
         self.swing_timer = self.swing_total = m["swing_frames"] * turns
         self.turns       = turns
         self.windup      = 0
@@ -270,7 +272,7 @@ class Player:
             far = min(m["distance"], max(0.0, self.aim_dist)) / self.swing_total
             self.leap_dx, self.leap_dy = self.aim_x * far, self.aim_y * far
             self.step_in = 0.0
-        if self.kind != "combo" or self._weapon()["impact"] >= 3:
+        if self.big_move or self._weapon()["impact"] >= 3:
             sound.play("swing_heavy")
         else:
             sound.play(m["anim"] if m["anim"] in ("thrust", "stab") else "swing")
@@ -311,6 +313,9 @@ class Player:
             return True
         if not self._ready():
             return False
+        if self.right_held and self._block_stats():     # behind your guard: no combo
+            self._begin(GUARD_STAB, "guard")
+            return True
         combo = self._weapon()["combo"]
         step  = self.combo_step % len(combo) + 1
         self._begin(combo[step - 1], "combo", step)
@@ -1058,7 +1063,7 @@ class Enemy:
         self.broken_timer  = self.edef["broken_frames"]
         self.last_reaction = "break"
 
-    def take_damage_swing(self, damage, kb_nx, kb_ny, hitstop=5, hit_squash=None, impact=2, stance=0):
+    def take_damage_swing(self, damage, kb_nx, kb_ny, hitstop=5, hit_squash=None, impact=2, stance=0, knockback=1.0):
         """Take a blow. How it is received ends up in last_reaction. Returns True when it kills."""
         self.hp       -= damage
         self.hit_stop  = hitstop
@@ -1073,6 +1078,7 @@ class Enemy:
                 self._cancel_attack()
             if kind != "none":
                 self._push(kind, kb_nx, kb_ny)
+                self.flinch_dx *= knockback; self.flinch_dy *= knockback
             if not armored and not self.defiant and self.stance.hit(stance):
                 self._break(kb_nx, kb_ny)
             elif kind != "none":
@@ -1599,7 +1605,7 @@ class Boss:
         self._stop("broken", self.bdef["broken_frames"], nx, ny, 5)
         self.last_reaction = "break"
 
-    def take_damage_swing(self, damage, kb_nx, kb_ny, hitstop=5, hit_squash=None, impact=2, stance=0):
+    def take_damage_swing(self, damage, kb_nx, kb_ny, hitstop=5, hit_squash=None, impact=2, stance=0, knockback=1.0):
         """A blow never moves the boss, but it does wear down its stance."""
         self.last_reaction = "hitch"
         self.hp      -= damage

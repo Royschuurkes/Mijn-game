@@ -22,7 +22,7 @@ HELP = [
     "Right         block, parry on flash",
     "  (hammer)    hold: heavy blow",
     "Right + left  special attack",
-    "  (shield)    no special",
+    "  (shield)    one slow stab",
     "Space dodge   Shift sprint",
 ]
 

@@ -4,7 +4,7 @@
 # Controls, the same rule for every weapon:
 #   left click          the combo
 #   right click         what the other hand does: block, or a charged attack
-#   right + left click  the special attack (not with a shield: that hand is busy)
+#   right + left click  the special attack; with a shield or light weapon: one slow stab from behind your guard
 #
 # Per weapon:
 #   length  - pixels from hand to tip. What you see is what hits: reach follows from this
@@ -37,7 +37,8 @@
 #   commit       - frames before you can dodge or block out of it (default 3)
 #   blast        - hits everything in a circle of this size, where the weapon lands
 #   charge       - frames to full charge, power - (damage, stance) multiplier at full charge
-#   spins        - whirlwind: turns without charge and at full charge
+#   spins        - whirlwind: full turns of the body; the blade travels almost half a turn more
+#   knockback    - multiplier on how far a blow throws enemies
 #   hyper_armor  - you cannot be interrupted
 #   hitstop, shake_strength, shake_duration, hit_squash - how it feels
 
@@ -65,11 +66,11 @@ WEAPONS = {
              "hitstop": 5, "shake_strength": 10, "shake_duration": 14,
              "hit_squash": (1.8, 0.4)},
         ],
-        "special": {    # whirlwind: hold left to spin longer
-            "anim": "spin", "charge": 40, "power": (1.3, 1.3), "spins": (1, 3),
-            "swing_frames": 15, "cooldown": 14, "commit": 8, "move": 0.7, "step": 14,
-            "arc": 360, "tolerance": 45, "damage_mult": 1.1, "stance_mult": 1.0,
-            "hitstop": 3, "shake_strength": 6, "shake_duration": 8,
+        "special": {    # whirlwind: one wild turn that throws everyone off you
+            "anim": "spin", "windup": 9, "spins": 1,
+            "swing_frames": 18, "cooldown": 24, "commit": 12, "move": 0.7, "step": 14,
+            "arc": 360, "tolerance": 45, "damage_mult": 1.3, "stance_mult": 1.0, "impact_bonus": 1, "knockback": 1.7,
+            "hitstop": 4, "shake_strength": 8, "shake_duration": 10,
             "hit_squash": (1.6, 0.5)},
     },
 
@@ -89,10 +90,10 @@ WEAPONS = {
              "hit_squash": (2.0, 0.3)},
         ],
         "special": {
-            "anim": "spin", "charge": 46, "power": (1.3, 1.3), "spins": (1, 3),
-            "swing_frames": 18, "cooldown": 18, "commit": 10, "move": 0.6, "step": 14,
-            "arc": 360, "tolerance": 45, "damage_mult": 1.0, "stance_mult": 1.0,
-            "hitstop": 4, "shake_strength": 7, "shake_duration": 9,
+            "anim": "spin", "windup": 12, "spins": 1,
+            "swing_frames": 21, "cooldown": 28, "commit": 14, "move": 0.6, "step": 14,
+            "arc": 360, "tolerance": 45, "damage_mult": 1.2, "stance_mult": 1.0, "impact_bonus": 1, "knockback": 1.9,
+            "hitstop": 5, "shake_strength": 9, "shake_duration": 11,
             "hit_squash": (1.6, 0.5)},
     },
 
@@ -103,8 +104,8 @@ WEAPONS = {
         "dash_damage": 1.2,
         "block": {"reduction": 0.25, "stance_cost": 1.8, "parry": 0, "stagger": 0},
         "combo": [
-            {"anim": "stab", "windup": 3, "swing_frames": 5, "cooldown": 8,   # one stab, as often as you like
-             "arc": 0, "tolerance": 30, "damage_mult": 1.1, "reach": 6, "step": 16,
+            {"anim": "stab", "windup": 4, "swing_frames": 6, "cooldown": 11,  # one stab, as often as you like
+             "arc": 0, "tolerance": 30, "damage_mult": 1.3, "reach": 6, "step": 16,
              "hitstop": 2, "shake_strength": 3, "shake_duration": 5,
              "hit_squash": (1.3, 0.7)},
         ],
@@ -140,6 +141,15 @@ WEAPONS = {
     },
 }
 
+
+# From behind a raised guard there is only this: one slow stab, for every weapon that can block.
+# The guard drops while you stab, and there is a pause before the next one.
+GUARD_STAB = {
+    "anim": "stab", "windup": 13, "swing_frames": 8, "cooldown": 34, "commit": 8,
+    "arc": 0, "tolerance": 28, "damage_mult": 0.8, "stance_mult": 0.5, "step": 12,
+    "hitstop": 3, "shake_strength": 4, "shake_duration": 7,
+    "hit_squash": (1.3, 0.7),
+}
 
 SHIELDS = {
     "wooden_shield": {
