@@ -107,10 +107,10 @@ Combat, one rule for every weapon:
 - Left click = the combo. Right click = what the other hand does. Right + left = special attack
 - Medium weapon: right = block and parry, right + left = whirlwind: one wild turn that throws
   everyone off you. Later: items for a "whirlwind build" that spins longer ("spins" in weapons.py)
-- Weapon + shield: right = strong block, wider parry window. Right + left = one slow stab (GUARD_STAB), no combo
-  and no special: blocking is for defending, let go of it to attack
+- Weapon + shield: right = strong block, wider parry window. A shield only changes the right button:
+  right + left stays the special attack of the weapon. Never the combo from behind a guard
 - Two-handed: right (hold) = charged blow, right + left = leap with earthquake; cannot block
-- Light weapon: weak block, no parry; dual wielding comes in round 2
+- Light weapon: weak block, no parry, no special yet: right + left = one slow stab (GUARD_STAB); dual wielding comes in round 2
 - Every weapon: sprint + left = a long lunge, sword and dagger behind the point, axe and hammer as a
   jumping blow. Hits hard, but you are stuck for a moment after it ("commit" and "cooldown" in "lunge")
 - Attacking straight out of a dodge: the first blow of the combo with a longer step

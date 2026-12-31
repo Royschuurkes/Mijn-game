@@ -4,7 +4,8 @@
 # Controls, the same rule for every weapon:
 #   left click          the combo
 #   right click         what the other hand does: block, or a charged attack
-#   right + left click  the special attack; with a shield or light weapon: one slow stab from behind your guard
+#   right + left click  the special attack of the weapon, also with a shield.
+#                       No special yet (light weapon): one slow stab from behind your guard
 #
 # Per weapon:
 #   length  - pixels from hand to tip. What you see is what hits: reach follows from this
@@ -160,7 +161,7 @@ WEAPONS = {
 }
 
 
-# From behind a raised guard there is only this: one slow stab, for every weapon that can block.
+# From behind a raised guard a weapon without a special only has this: one slow stab, no combo.
 # The guard drops while you stab, and there is a pause before the next one.
 GUARD_STAB = {
     "anim": "stab", "windup": 13, "swing_frames": 8, "cooldown": 34, "commit": 8,

@@ -207,7 +207,7 @@ class EquipMenu:
                     (f"Right + left: {both}", C_TEXT)]
         if cat == "Shield":
             return [(f"Stops {d['block']['reduction']:.0%} of a blow, easier to parry", C_TEXT),
-                    ("Takes the hand you need for special attacks", C_BAD)]
+                    ("Right: block. Your weapon keeps its special attack", C_TEXT)]
         lines = [(line, C_DIM) for line in d.get("description", "").split("\n")
                  if "[Q" not in line and "charges" not in line]
         if cat == "Active":

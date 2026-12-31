@@ -188,8 +188,8 @@ class Player:
         return (self._shield() or self._weapon()).get("block")
 
     def _special(self):
-        """Special attack; needs the hand that would hold a shield."""
-        return None if self._shield() else self._weapon().get("special")
+        """Special attack of the weapon. A shield only changes the right button, never this."""
+        return self._weapon().get("special")
 
     @property
     def big_move(self):
