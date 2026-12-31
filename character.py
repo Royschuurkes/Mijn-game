@@ -7,13 +7,16 @@
 import math, os
 import numpy as np
 from PIL import Image
-from art_render import DIRS, SWING_ANGLES, ball, rotate, cone, render_layer
+from art_render import DIRS, ball, rotate, cone, render_layer
 
 class Pose:
     """Works out where every body part is in one frame."""
-    def __init__(self, step=None, breath=0., lean=0., hand=None, twist=0., fall=0., hands=None, crouch=0., both=False):
+    def __init__(self, step=None, breath=0., lean=0., hand=None, twist=0., fall=0., hands=None, crouch=0., both=False,
+                 feet=None, rise=0., to=None, t=0.):
         """step: walk phase 0..1 | hand: sword angle in degrees | hands: fixed spot (right, left)
-        both: second hand on the same weapon | crouch: bent knees | fall: 0..1 dying"""
+        both: second hand on the same weapon | crouch: bent knees | fall: 0..1 dying
+        feet: fixed spots, side -> (x, lift) | rise: sword hand higher or lower
+        to, t: blend towards another pose, 0..1"""
         self.lean, self.twist, self.fall = lean, twist, fall
         wave = math.sin(step * 2 * math.pi) if step is not None else 0
         self.z0 = breath + abs(wave) * 1.3 - crouch
@@ -25,18 +28,29 @@ class Pose:
             self.foot[s] = (wave * s * 5.5, s * 2.6, 1.6 + lift)
             if step is None and (hand is not None or crouch):      # wide fighting stance
                 self.foot[s] = (-3.4 if s > 0 else 3.8, s * 3.2, 1.6)
-        self.shoulder = {s: self.pt(0, s * 5, 18.8) for s in (-1, 1)}
-        if hands: self.hand = {1: self.pt(*hands[0]), -1: self.pt(*hands[1])}
+            if feet: self.foot[s] = (feet[s][0], s * 3.4, 1.6 + feet[s][1])
+        self.shoulder = {s: self.pt(0, s * 5, 18.8, 1) for s in (-1, 1)}
+        if hands: self.hand = {1: self.pt(*hands[0], 1), -1: self.pt(*hands[1], 1)}
         elif hand is not None:
-            a = math.radians(hand)
-            r, l = (math.cos(a) * 9.5, math.sin(a) * 9.5, 16), (2.5, -7, 14)
-            if both: l = (math.cos(a) * 5, math.sin(a) * 5, 16)
-            self.hand = {1: (r[0] + self.top, r[1], r[2] + self.z0), -1: (l[0] + self.top, l[1], l[2] + self.z0)}
+            # Past the shoulder the wrist takes over: the arm follows the blade only halfway
+            a = math.radians(math.copysign(min(abs(hand), 65 + max(0, abs(hand) - 65) * .5), hand))
+            def on_arc(r): return (math.cos(a) * r + self.top * .4, math.sin(a) * r, 16 + rise + self.z0)
+            self.hand = {1: on_arc(9.5), -1: on_arc(5) if both else self.pt(.5, -7.6, 14, 1)}
         else:
             self.hand = {1: self.pt(3 - wave * 1.8, 6.6, 12), -1: self.pt(1 + wave * 3, -6.6, 12)}
-    def pt(self, x, y, z):
-        """Point on the upper body: turns and leans along."""
-        x, y = rotate(x, y, self.twist); return (x + self.top * min(1, z / 19), y, z + self.z0)
+        if to is not None: self._blend(Pose(**to), t)
+    def _blend(self, other, t):
+        mix = lambda a, b: a + (b - a) * t
+        for k in ("lean", "twist", "z0", "top", "sway"): setattr(self, k, mix(getattr(self, k), getattr(other, k)))
+        for k in ("foot", "shoulder", "hand"):
+            mine, theirs = getattr(self, k), getattr(other, k)
+            setattr(self, k, {s: tuple(map(mix, mine[s], theirs[s])) for s in (-1, 1)})
+    def pt(self, x, y, z, turn=None):
+        """Point on the upper body: turns and leans along. The shoulders turn furthest,
+        the hips lag behind and the head keeps looking ahead."""
+        if turn is None:
+            turn = .4 if z > 21 and (abs(y) < 6 or z > 28) else min(1, .5 + max(0, z - 11) / 14)
+        x, y = rotate(x, y, self.twist * turn); return (x + self.top * min(1, z / 19), y, z + self.z0)
     def arm(self, s, t):
         """Point on the arm: t=0 shoulder, t=1 hand."""
         return tuple(a + (b - a) * t for a, b in zip(self.shoulder[s], self.hand[s]))
@@ -139,18 +153,39 @@ LAYERS = {"figure": figure, "hair": hair, "hair_low": hair_low,
          **{k: f for slot in PIECES.values() for k, f in slot.items()}}
 HANDS_BLOCK = ((7, 3, 17), (7.4, -3, 17.5))
 HANDS_BACK = ((-4.5, 6, 15), (-5.5, -6, 16))
+
+# ---------------------------------------------------------------- attacks
+SLASH = 13                                    # frames of a slash; two more bring him back to rest
+def _settle(pose): return [dict(pose, to={}, t=t) for t in (.35, .7)]
+
+def slash(d, both=False):
+    """The whole body behind one sweep of the blade, from -120 to 120 degrees (d = -1: the other way).
+    He steps out, sinks into it halfway and turns through."""
+    frames = []
+    for i in range(SLASH):
+        u = i / (SLASH - 1); peak = math.sin(u * math.pi); h = d * (240 * u - 120)
+        frames.append(dict(hand=h, twist=math.radians(h) * .48, lean=.1 + .5 * peak, crouch=.4 + 1.8 * peak, both=both, rise=d * (2.4 - 4.8 * u),
+                           feet={d: (-5 + 11.5 * u, 2.6 * peak), -d: (4.5 - 10 * u, 0)}))
+    return frames + _settle(frames[-2])
+
+# Two frames to coil, then the blow itself (the last frame is held), then back to rest
+_COIL = dict(hands=((-5, 6, 16.5), (6, -4.5, 16)), twist=.6, crouch=2, lean=-.15, feet={1: (-5, 0), -1: (3.5, 0)})
+_LUNGE = dict(hands=((7.6, 5.6, 16.5), (-3, -8, 14)), twist=-.5, crouch=2.6, lean=.8, feet={1: (8, 0), -1: (-7, 0)})
+THRUST = [dict(_COIL, to={}, t=.45), _COIL, dict(_COIL, to=_LUNGE, t=.5), dict(_COIL, to=_LUNGE, t=.85), _LUNGE] + _settle(_LUNGE)
+_LAND = dict(hands=((8, 1, 10.5), (5.4, .4, 12.4)), crouch=3.6, lean=1, feet={1: (7, 0), -1: (-6, 0)})
+CHOP = [dict(hands=((1, 4.4, 23), (2.4, 1.6, 21)), twist=.3, crouch=.8, feet={1: (-3, 0), -1: (3, 0)}),
+        dict(hands=((-3.4, 3.4, 27.5), (-1.2, 1.4, 26)), twist=.35, crouch=1.6, lean=-.3, feet={1: (-5, 0), -1: (4, 0)}),
+        dict(hands=((4.6, 2, 27.5), (3, .8, 25)), twist=.15, lean=.3, feet={1: (1, 3), -1: (0, 0)}),
+        dict(hands=((9, 1.2, 19), (6.4, .5, 18.6)), crouch=1.8, lean=.7, feet={1: (6, 1), -1: (-4, 0)}), _LAND] + _settle(_LAND)
+
 ANIMS = {
     "idle":  [dict(breath=a) for a in (0, .4, .8, .4)],
     "walk":  [dict(step=i / 8, lean=.25) for i in range(8)],
-    "swing": [dict(hand=h, twist=math.radians(h) * .3, lean=.45) for h in SWING_ANGLES],
+    "slashr": slash(1), "slashl": slash(-1), "slashr2": slash(1, both=True), "thrust": THRUST, "chop": CHOP,
     "dash":  [dict(step=.2, lean=1.1, hands=HANDS_BACK), dict(step=.3, lean=1.3, hands=HANDS_BACK)],
     "hurt":  [dict(lean=-.6, breath=-.6, hands=((2.5, 8, 18), (3, -8, 18)))],
     # first frame stands still, the rest walks with the weapon raised
     "block":  [dict(hands=HANDS_BLOCK, crouch=1, lean=.1)] + [dict(step=i / 8, hands=HANDS_BLOCK, crouch=1, lean=.2) for i in range(8)],
-    "windup": [dict(hands=((-6, 5.5, 20), (5, -5, 16)), twist=.5, crouch=h, lean=-.1) for h in (1.6, 2)],
-    # two-handed weapons
-    "swing2":  [dict(hand=h, twist=math.radians(h) * .3, lean=.5, both=True) for h in SWING_ANGLES],
-    "windup2": [dict(hands=((-4, 6, 22.5), (-1.4, 5.2, 20)), twist=.35, crouch=h, lean=-.2) for h in (1, 2)],
     "smash":   [dict(hands=((10, 1.5, 12), (6.5, .5, 14)), crouch=4.5, lean=1)],
     "death": [dict(fall=v) for v in (.12, .3, .55, .8, .95, 1)],
 }

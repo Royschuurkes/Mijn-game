@@ -404,9 +404,10 @@ class Corpse:
         draw_sprite(surface, img, sx, sy)
 
 
-def swing_frame(angle):
-    """Swing frame for a sword angle relative to facing (-120..120 in steps of 30)."""
-    return max(0, min(8, round(((angle + 180) % 360 - 180) / 30) + 4))
+def slash_frame(angle, side):
+    """Frame of a slash for a blade angle relative to facing. side 1: left to right, -1: right to left."""
+    last = character.SLASH - 1
+    return max(0, min(last, round((side * angle + 120) / 240 * last)))
 
 
 class Walker:

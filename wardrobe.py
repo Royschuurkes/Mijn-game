@@ -25,7 +25,7 @@ C_BG, C_PANEL, C_BORDER = (20, 22, 32), (32, 35, 48), (62, 68, 88)
 C_TEXT, C_DIM, C_GOLD = (226, 220, 200), (134, 136, 150), (228, 186, 92)
 C_GOOD, C_BAD = (150, 205, 130), (214, 112, 92)
 NAMES = {"player": "The Stranger", "bear": "The Ancient Bear", "archer": "Archer", "swordsman": "Swordsman", "warden": "Iron Warden", "wolf": "Wolf"}
-FPS = {"idle": 4, "walk": 10, "swing": 14, "death": 7, "sleep": 2, "aim": 4, "dash": 8, "block": 8}
+FPS = {"idle": 4, "walk": 10, "death": 7, "sleep": 2, "aim": 4, "dash": 8, "block": 8}
 TIPS = ("Left/right arrow: turn", "Space: turn automatically", "Colours: top of art_render.py",
         "Shapes: character.py, enemy_art.py", "Saving a file shows it right away")
 

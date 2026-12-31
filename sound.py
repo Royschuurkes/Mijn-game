@@ -1,249 +1,270 @@
-# sound.py - Procedurally generated sound effects
-import pygame
+# sound.py - Every sound effect, made from scratch when the game starts. No files needed.
+#
+# How a fight sounds here:
+#   air    swings and dodges are only filtered wind, never a note. Faster weapon = higher and shorter
+#   hits   layers: a dull thud plus the material it lands on (flesh, metal, wood)
+#   all    several versions of each sound at slightly different pitch, never the same one twice in a row
+#
+# Tuning: the numbers in each function, or the volume in SOUNDS. In the lab, P plays them one by one.
 import math
 import random
 
+import numpy as np
+import pygame
+
 SAMPLE_RATE = 44100
+VARIANTS    = 4
+CHANNELS    = 24            # sounds that can play at the same time
 
 
-def _make_sound(samples):
-    import numpy as np
-    int_s  = np.array([max(-32767, min(32767, int(s * 32767))) for s in samples], dtype=np.int16)
-    stereo = np.column_stack([int_s, int_s])
-    return pygame.sndarray.make_sound(stereo)
+# ── Building blocks ──────────────────────────────────────────────────────────
+# rng makes the noise, so every variant is different but the same each time the game starts.
+
+def _time(duration):
+    return np.arange(int(SAMPLE_RATE * duration)) / SAMPLE_RATE
 
 
-def _sine(freq, duration, volume=0.5, decay=True):
-    n = int(SAMPLE_RATE * duration)
-    samples = []
-    for i in range(n):
-        t = i / SAMPLE_RATE
-        decay_factor = (1.0 - i / n) if decay else 1.0
-        samples.append(math.sin(2 * math.pi * freq * t) * volume * decay_factor)
-    return samples
+def _mix(*parts):
+    """Add sounds of different lengths. A part can be (start in seconds, sound)."""
+    parts = [p if isinstance(p, tuple) else (0.0, p) for p in parts]
+    out   = np.zeros(max(int(at * SAMPLE_RATE) + len(s) for at, s in parts))
+    for at, s in parts:
+        i, fade = int(at * SAMPLE_RATE), min(len(s), 180)
+        out[i:i + len(s)] += s * np.concatenate([np.ones(len(s) - fade), np.linspace(1, 0, fade)])
+    return out
 
 
-def _noise(duration, volume=0.3, decay=True):
-    n = int(SAMPLE_RATE * duration)
-    samples = []
-    for i in range(n):
-        decay_factor = (1.0 - i / n) if decay else 1.0
-        samples.append(random.uniform(-1.0, 1.0) * volume * decay_factor)
-    return samples
+def _band(x, center, octaves):
+    """Keep the frequencies around center, with soft edges this many octaves wide."""
+    freqs = np.maximum(np.fft.rfftfreq(len(x), 1 / SAMPLE_RATE), 1.0)
+    return np.fft.irfft(np.fft.rfft(x) * np.exp(-0.5 * (np.log2(freqs / center) / octaves) ** 2), len(x))
 
 
-def _mix(*lists):
-    length = max(len(l) for l in lists)
-    result = []
-    for i in range(length):
-        s = sum(l[i] if i < len(l) else 0.0 for l in lists)
-        result.append(max(-1.0, min(1.0, s)))
-    return result
+def _noise(rng, duration, center, octaves):
+    x = _band(rng.standard_normal(int(SAMPLE_RATE * duration)), center, octaves)
+    return x / (np.abs(x).max() + 1e-9)
 
 
-def _sweep(freq_start, freq_end, duration, volume=0.5, decay=True):
-    n = int(SAMPLE_RATE * duration)
-    samples = []
-    phase = 0.0
-    for i in range(n):
-        t = i / n
-        freq = freq_start + (freq_end - freq_start) * t
-        decay_factor = (1.0 - t) if decay else 1.0
-        phase += 2 * math.pi * freq / SAMPLE_RATE
-        samples.append(math.sin(phase) * volume * decay_factor)
-    return samples
+def _hump(n, peak):
+    """Volume that swells and dies away, loudest at peak (0..1)."""
+    t = np.linspace(0, 1, n)
+    return np.sin(np.pi * t ** (math.log(0.5) / math.log(peak))) ** 2
 
 
-# ── Sound generators ──────────────────────────────────────────────────────────
+def _whoosh(rng, duration, low, high, peak=0.45, octaves=0.55):
+    """Air around something fast: the wind rises from low to high and falls back again."""
+    n     = int(SAMPLE_RATE * duration)
+    hump  = _hump(n, peak)
+    pitch = np.log2(low) + (np.log2(high) - np.log2(low)) * hump
+    out   = np.zeros(n)
+    for center in np.geomspace(low * 0.7, high * 1.6, 9):
+        out += _noise(rng, duration, center, 0.35) * np.exp(-0.5 * ((np.log2(center) - pitch) / octaves) ** 2)
+    return out * hump
 
-def _gen_sword_swing_1():
-    """Step 1 — lower pitch, medium weight."""
-    sweep = _sweep(650, 160, 0.18, volume=0.4)
-    noise = _noise(0.18, volume=0.22)
-    return _mix(sweep, noise)
 
-def _gen_sword_swing_2():
-    """Step 2 — higher pitch, snappier."""
-    sweep = _sweep(900, 230, 0.16, volume=0.42)
-    noise = _noise(0.16, volume=0.20)
-    return _mix(sweep, noise)
+def _thud(duration, start, end, sharp=30):
+    """Dull blow: a low tone that drops so quickly that you hear weight, not a note.
+    The distortion adds overtones, otherwise small speakers would not play it at all."""
+    t     = _time(duration)
+    freq  = end + (start - end) * np.exp(-t * sharp)
+    return np.tanh(4 * np.sin(2 * np.pi * np.cumsum(freq) / SAMPLE_RATE) * np.exp(-t * 5 / duration)) * np.exp(-t * 2 / duration) * 0.7
 
-def _gen_sword_miss():
-    """Soft whoosh when swing hits nothing."""
-    sweep = _sweep(380, 90, 0.14, volume=0.18)
-    noise = _noise(0.12, volume=0.10)
-    return _mix(sweep, noise)
 
-def _gen_sword_hit():
-    clang         = _sweep(600, 300, 0.12, volume=0.5)
-    impact        = _noise(0.08, volume=0.5)
-    pad           = [0.0] * int(SAMPLE_RATE * 0.04)
-    impact_padded = pad + impact
-    return _mix(clang, impact_padded[:len(clang)])
+def _burst(rng, duration, center, octaves):
+    """Short crack of noise."""
+    x = _noise(rng, duration, center, octaves)
+    return x * np.exp(-_time(duration)[:len(x)] * 5 / duration)
 
-def _gen_player_hit():
-    thud  = _sweep(180, 80, 0.25, volume=0.6)
-    noise = _noise(0.2, volume=0.55)
-    return _mix(thud, noise)
 
-def _gen_dodge():
-    sweep = _sweep(500, 250, 0.12, volume=0.3)
-    noise = _noise(0.10, volume=0.15)
-    return _mix(sweep, noise)
+def _crackle(rng, duration, center, grains):
+    """Loose little snaps, for something wet or breaking."""
+    x = np.zeros(int(SAMPLE_RATE * duration))
+    at = (rng.random(grains) ** 1.7 * len(x) * 0.9).astype(int)
+    x[at] = rng.uniform(-1, 1, grains)
+    x = _band(x, center, 0.7)
+    return x / (np.abs(x).max() + 1e-9) * np.exp(-_time(duration)[:len(x)] * 3 / duration)
 
-def _gen_shield_block():
-    clang1   = _sine(900, 0.06, volume=0.5)
-    clang2   = _sine(1200, 0.04, volume=0.3)
-    pad      = [0.0] * int(SAMPLE_RATE * 0.01)
-    clang2_p = pad + clang2
-    return _mix(clang1, clang2_p[:len(clang1)])
 
-def _gen_enemy_death():
-    sweep = _sweep(400, 60, 0.3, volume=0.5)
-    noise = _noise(0.25, volume=0.6)
-    return _mix(sweep, noise)
+def _ring(rng, duration, base, partials):
+    """Struck material. The partials do not fit together like a chord, so it never sounds like a tune."""
+    t, out = _time(duration), 0
+    for ratio, loud, decay in partials:
+        out = out + loud * np.sin(2 * np.pi * base * ratio * (1 + rng.uniform(-0.012, 0.012)) * t + rng.uniform(0, 6)) \
+              * np.exp(-t * 5 / (duration * decay))
+    return out
 
-def _gen_boss_death():
-    sweep1   = _sweep(300, 50,  0.5, volume=0.5)
-    sweep2   = _sweep(500, 100, 0.4, volume=0.4)
-    noise    = _noise(0.5, volume=0.65)
-    pad      = [0.0] * int(SAMPLE_RATE * 0.05)
-    sweep2_p = pad + sweep2
-    return _mix(sweep1, sweep2_p[:len(sweep1)], noise)
+METAL = ((1, 0.5, 0.7), (1.47, 0.6, 1.0), (2.09, 0.5, 0.6), (2.56, 0.45, 0.8), (3.39, 0.35, 0.5), (4.18, 0.3, 0.35), (5.43, 0.2, 0.25))
+WOOD  = ((1, 1.0, 1.0), (1.72, 0.7, 0.6), (2.8, 0.45, 0.4), (4.4, 0.25, 0.25))
 
-def _gen_fountain():
-    samples = []
-    for freq in [800, 1000, 1200, 900, 1100]:
-        s     = _sine(freq, 0.06, volume=0.25)
-        pause = [0.0] * int(SAMPLE_RATE * 0.04)
-        samples += s + pause
-    return samples
 
-def _gen_level_up():
-    tones = []
-    for freq in [400, 500, 600, 800]:
-        tone  = _sine(freq, 0.1, volume=0.4)
-        pause = [0.0] * int(SAMPLE_RATE * 0.02)
-        tones += tone + pause
-    return tones
+def _voice(rng, duration, low, formants, peak=0.35):
+    """Growling throat: a rough low buzz through a big chest."""
+    n      = int(SAMPLE_RATE * duration)
+    hump   = _hump(n, peak)
+    wobble = _noise(rng, duration, 9, 0.8)
+    buzz   = np.tanh(5 * np.sin(2 * np.pi * np.cumsum(low * (0.85 + 0.35 * hump + 0.12 * wobble)) / SAMPLE_RATE))
+    buzz   = buzz + 0.8 * _noise(rng, duration, formants[1], 1.0)
+    rough  = 0.6 + 0.4 * np.sin(2 * np.pi * np.cumsum(27 + 6 * wobble) / SAMPLE_RATE)
+    return sum(_band(buzz, f, 0.35) / (i + 1) for i, f in enumerate(formants)) * hump * rough
 
-def _gen_phase2():
-    thud1  = _sine(55,  0.25, volume=0.9, decay=False)
-    thud2  = _sine(80,  0.15, volume=0.6, decay=True)
-    noise  = _noise(0.08, volume=0.3)
-    sweep  = _sweep(200, 600, 0.4, volume=0.5)
-    base   = _mix(thud1, thud2[:len(thud1)])
-    base   = _mix(base, noise[:len(base)])
-    extra  = [0.0] * int(SAMPLE_RATE * 0.1) + sweep
-    return _mix(base, extra[:len(base)])
 
-def _gen_finisher_charge():
-    sweep = _sweep(300, 900, 0.18, volume=0.35, decay=False)
-    noise = _noise(0.18, volume=0.12)
-    return _mix(sweep, noise[:len(sweep)])
+def _lift(x):
+    """Less of the deepest bass, so the material stays audible, also on a laptop."""
+    pad   = SAMPLE_RATE // 12               # the filter wraps around: what comes before the start
+    x     = np.pad(x, (0, pad))             # ends up at the back, where it would be a tick
+    freqs = np.maximum(np.fft.rfftfreq(len(x), 1 / SAMPLE_RATE), 1.0)
+    return np.fft.irfft(np.fft.rfft(x) / np.sqrt(1 + (170 / freqs) ** 2), len(x))[:-pad // 2]
 
-def _gen_parry():
-    """Bright ringing clang: the best sound in the game should be a parry."""
-    ring = _mix(_sine(1480, 0.42, volume=0.34), _sine(2217, 0.34, volume=0.24), _sine(3120, 0.2, volume=0.14))
-    return _mix(ring, _noise(0.04, volume=0.5), _sweep(500, 200, 0.1, volume=0.35))
 
-def _gen_stance_break():
-    return _mix(_sweep(170, 38, 0.5, volume=0.8), _noise(0.22, volume=0.5), _sweep(1300, 300, 0.16, volume=0.3))
+def _tones(freqs, length, pause, volume):
+    parts = []
+    for i, freq in enumerate(freqs):
+        t = _time(length)
+        parts.append((i * (length + pause), np.sin(2 * np.pi * freq * t) * (1 - t / length) * volume))
+    return _mix(*parts)
 
-def _gen_armor_clank():
-    return _mix(_sine(620, 0.09, volume=0.35), _sine(1710, 0.07, volume=0.25), _noise(0.03, volume=0.35))
 
-def _gen_heavy_swing():
-    return _mix(_sweep(330, 70, 0.3, volume=0.5), _noise(0.26, volume=0.32))
+def _forest(x, amount):
+    """A short echo between the trees."""
+    rng  = np.random.default_rng(1)
+    t    = _time(0.4)
+    room = _band(rng.standard_normal(len(t)), 900, 1.2) * np.exp(-t * 13)
+    size = len(x) + len(room)
+    wet  = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(room, size), size)
+    dry  = np.pad(x, (0, len(room)))
+    return dry + wet / (np.abs(wet).max() + 1e-9) * np.abs(x).max() * amount
 
-def _gen_glint():
-    return _mix(_sine(2350, 0.14, volume=0.22), _sine(3520, 0.1, volume=0.12))
 
-def _gen_denied():
-    return _mix(_sine(170, 0.09, volume=0.3), _sine(120, 0.12, volume=0.25))
+# ── The sounds. p = pitch of this variant, around 1.0 ────────────────────────
 
-def _gen_growl():
-    rumble = _mix(_sweep(120, 72, 0.4, volume=0.55), _sweep(171, 98, 0.4, volume=0.3), _noise(0.4, volume=0.1))
-    return [s * (0.6 + 0.4 * math.sin(i * 0.012)) for i, s in enumerate(rumble)]
+def _swing_light(rng, p):   return _whoosh(rng, 0.15 / p, 700 * p, 2700 * p, 0.36)
+def _swing(rng, p):         return _whoosh(rng, 0.23 / p, 380 * p, 1500 * p, 0.36)
+def _swing_heavy(rng, p):
+    return _mix(_whoosh(rng, 0.40 / p, 130 * p, 620 * p, 0.32), 0.5 * _whoosh(rng, 0.40 / p, 60 * p, 170 * p, 0.38))
 
-def _gen_footstep():
-    noise = _noise(0.05, volume=0.12)
-    thud  = _sine(120, 0.05, volume=0.1)
-    return _mix(noise, thud)
+def _dodge(rng, p):         # cloth and a scuff over the grass
+    return _mix(0.8 * _whoosh(rng, 0.24 / p, 260 * p, 900 * p, 0.35), (0.10, 0.35 * _burst(rng, 0.10, 2600 * p, 0.8)))
+
+def _inhale(rng, p):        return _whoosh(rng, 0.34 / p, 420 * p, 1150 * p, 0.72, 0.4)
+
+def _hit_light(rng, p):
+    return _mix(0.7 * _thud(0.09, 230 * p, 95 * p), 0.7 * _burst(rng, 0.05, 1900 * p, 0.9), 0.3 * _crackle(rng, 0.09, 2400, 14))
+
+def _hit(rng, p):
+    return _mix(_thud(0.16, 190 * p, 62 * p), 0.8 * _burst(rng, 0.07, 750 * p, 1.0), 0.35 * _burst(rng, 0.03, 3600 * p, 0.7),
+                (0.012, 0.4 * _crackle(rng, 0.13, 1700, 22)))
+
+def _hit_heavy(rng, p):
+    return _mix(_thud(0.30, 170 * p, 48 * p, 22), 1.2 * _burst(rng, 0.15, 480 * p, 1.0), 0.6 * _burst(rng, 0.04, 2100 * p, 0.8),
+                (0.015, 0.6 * _crackle(rng, 0.2, 1300, 30)))
+
+def _slam(rng, p):          # a heavy weapon lands in the earth
+    return _mix(_thud(0.34, 130 * p, 42 * p, 24), 1.0 * _burst(rng, 0.16, 260 * p, 1.0), (0.04, 0.3 * _crackle(rng, 0.3, 1100, 40)))
+
+def _quake(rng, p):
+    return _mix(1.4 * _thud(0.8, 110 * p, 28 * p, 14), 0.9 * _burst(rng, 0.45, 160 * p, 1.1), (0.05, 0.4 * _crackle(rng, 0.6, 800, 90)))
+
+def _armor_clank(rng, p):
+    return _mix(0.6 * _ring(rng, 0.20, 610 * p, METAL), 0.7 * _burst(rng, 0.02, 4200, 0.9), 0.7 * _thud(0.08, 260 * p, 120 * p))
+
+def _block_metal(rng, p):
+    return _mix(0.5 * _ring(rng, 0.26, 480 * p, METAL), 0.8 * _burst(rng, 0.03, 3000, 1.0), 0.9 * _thud(0.13, 210 * p, 80 * p))
+
+def _block_wood(rng, p):
+    return _mix(0.8 * _ring(rng, 0.13, 175 * p, WOOD), 0.7 * _burst(rng, 0.05, 900 * p, 0.9), 0.9 * _thud(0.15, 190 * p, 70 * p))
+
+def _parry(rng, p):         # the best sound in the game: steel that sings, on top of a real blow
+    return _mix(0.55 * _ring(rng, 0.75, 930 * p, METAL), 0.3 * _ring(rng, 0.75, 938 * p, METAL), _burst(rng, 0.025, 5000, 1.0),
+                1.1 * _thud(0.16, 240 * p, 70 * p))
+
+def _stance_break(rng, p):
+    return _mix(1.3 * _thud(0.55, 170 * p, 34 * p, 16), 0.8 * _burst(rng, 0.18, 500, 1.1), 0.5 * _burst(rng, 0.05, 2800, 0.9),
+                (0.02, 0.8 * _crackle(rng, 0.35, 1900, 45)))
+
+def _player_hit(rng, p):    # muffled: this one is inside your own head
+    return _mix(1.2 * _thud(0.26, 160 * p, 48 * p, 24), 0.8 * _burst(rng, 0.12, 380 * p, 0.8), (0.03, 0.25 * _voice(rng, 0.22, 120 * p, (520, 900))))
+
+def _enemy_death(rng, p):   # last breath, then the body falls
+    return _mix(0.7 * _burst(rng, 0.20, 520 * p, 0.7), (0.20, _thud(0.24, 120 * p, 44 * p, 24)), (0.20, 0.6 * _burst(rng, 0.14, 330, 1.0)),
+                (0.23, 0.25 * _crackle(rng, 0.2, 2200, 26)))
+
+def _boss_death(rng, p):
+    return _mix(1.6 * _voice(rng, 1.3, 58, (210, 430, 820), 0.3), (0.95, 1.3 * _thud(0.7, 100, 28, 14)), (0.95, 0.8 * _burst(rng, 0.4, 180, 1.1)))
+
+def _roar(rng, p):          return _mix(1.8 * _voice(rng, 1.0, 70 * p, (260, 560, 1050), 0.3), 0.7 * _thud(0.6, 90, 32, 14))
+def _growl(rng, p):         return _voice(rng, 0.42, 92 * p, (340, 760, 1300), 0.4)
+
+def _glint(rng, p):         # thin steel, just enough to warn you
+    ring = _ring(rng, 0.26, 2150 * p, METAL[:4])
+    return ring * np.minimum(1, _time(0.26) / 0.006)
+
+def _denied(rng, p):        return _mix(_ring(rng, 0.09, 105 * p, WOOD), 0.4 * _burst(rng, 0.03, 500, 0.8))
+def _fountain(rng, p):      return _tones((800, 1000, 1200, 900, 1100), 0.06, 0.04, 0.4)
+def _level_up(rng, p):      return _tones((400, 500, 600, 800), 0.10, 0.02, 0.5)
+
+
+SOUNDS = {                  # name: (function, volume, echo, variants)
+    "swing_light":  (_swing_light,  0.34, 0.00, VARIANTS),
+    "swing":        (_swing,        0.46, 0.00, VARIANTS),
+    "swing_heavy":  (_swing_heavy,  0.70, 0.06, VARIANTS),
+    "dodge":        (_dodge,        0.38, 0.00, VARIANTS),
+    "inhale":       (_inhale,       0.20, 0.00, VARIANTS),
+    "hit_light":    (_hit_light,    0.60, 0.06, VARIANTS),
+    "hit":          (_hit,          0.78, 0.08, VARIANTS),
+    "hit_heavy":    (_hit_heavy,    0.95, 0.12, VARIANTS),
+    "slam":         (_slam,         0.70, 0.12, VARIANTS),
+    "quake":        (_quake,        1.00, 0.18, 2),
+    "armor_clank":  (_armor_clank,  0.55, 0.12, VARIANTS),
+    "block_metal":  (_block_metal,  0.70, 0.12, VARIANTS),
+    "block_wood":   (_block_wood,   0.75, 0.08, VARIANTS),
+    "parry":        (_parry,        0.90, 0.20, VARIANTS),
+    "stance_break": (_stance_break, 0.95, 0.20, 2),
+    "player_hit":   (_player_hit,   0.90, 0.00, VARIANTS),
+    "enemy_death":  (_enemy_death,  0.65, 0.10, VARIANTS),
+    "boss_death":   (_boss_death,   1.00, 0.20, 1),
+    "phase2":       (_roar,         1.00, 0.20, 1),
+    "growl":        (_growl,        0.65, 0.10, VARIANTS),
+    "glint":        (_glint,        0.40, 0.10, 2),
+    "denied":       (_denied,       0.45, 0.00, 2),
+    "fountain":     (_fountain,     0.45, 0.00, 1),
+    "level_up":     (_level_up,     0.60, 0.00, 1),
+}
+
+
+def build(name, variant):
+    """The finished sound as numbers between -1 and 1."""
+    make, _, echo, variants = SOUNDS[name]
+    rng   = np.random.default_rng([variant, *name.encode()])
+    pitch = 1.0 if variants == 1 else 0.94 + 0.12 * variant / (variants - 1)
+    x     = _lift(make(rng, pitch))
+    if echo:
+        x = _forest(x, echo)
+    x    = np.tanh(1.6 * x / np.abs(x).max())       # round off the peaks: fuller, never harsh
+    fade = min(len(x), int(0.008 * SAMPLE_RATE))
+    x[-fade:] *= np.linspace(1, 0, fade)
+    return x / np.abs(x).max() * 0.95
 
 
 # ── Sound manager ─────────────────────────────────────────────────────────────
 
 class SoundManager:
     def __init__(self):
-        print("Loading sounds...")
-        self.sounds = {
-            "sword_swing_1":   _make_sound(_gen_sword_swing_1()),
-            "sword_swing_2":   _make_sound(_gen_sword_swing_2()),
-            "sword_miss":      _make_sound(_gen_sword_miss()),
-            "sword_hit":       _make_sound(_gen_sword_hit()),
-            "player_hit":      _make_sound(_gen_player_hit()),
-            "dodge":           _make_sound(_gen_dodge()),
-            "shield_block":    _make_sound(_gen_shield_block()),
-            "enemy_death":     _make_sound(_gen_enemy_death()),
-            "boss_death":      _make_sound(_gen_boss_death()),
-            "fountain":        _make_sound(_gen_fountain()),
-            "phase2":          _make_sound(_gen_phase2()),
-            "finisher_charge": _make_sound(_gen_finisher_charge()),
-            "level_up":        _make_sound(_gen_level_up()),
-            "footstep":        _make_sound(_gen_footstep()),
-            "parry":           _make_sound(_gen_parry()),
-            "stance_break":    _make_sound(_gen_stance_break()),
-            "armor_clank":     _make_sound(_gen_armor_clank()),
-            "heavy_swing":     _make_sound(_gen_heavy_swing()),
-            "glint":           _make_sound(_gen_glint()),
-            "growl":           _make_sound(_gen_growl()),
-            "denied":          _make_sound(_gen_denied()),
-        }
-        volumes = {
-            "sword_swing_1":   0.55,
-            "sword_swing_2":   0.65,
-            "sword_miss":      0.30,
-            "sword_hit":       0.8,
-            "player_hit":      0.9,
-            "dodge":           0.5,
-            "shield_block":    0.7,
-            "enemy_death":     0.7,
-            "boss_death":      1.0,
-            "fountain":        0.6,
-            "phase2":          1.0,
-            "finisher_charge": 0.5,
-            "level_up":        0.8,
-            "footstep":        0.5,
-            "parry":           0.95,
-            "stance_break":    1.0,
-            "armor_clank":     0.6,
-            "heavy_swing":     0.7,
-            "glint":           0.45,
-            "growl":           0.7,
-            "denied":          0.5,
-        }
-        for name, vol in volumes.items():
-            self.sounds[name].set_volume(vol)
-        self.cooldowns = {}
-        self.cooldown_duration = {"footstep": 18, "sword_miss": 8}
-        print("Sounds loaded!")
+        channels = pygame.mixer.get_init()[2]
+        pygame.mixer.set_num_channels(CHANNELS)
+        self.sounds, self.last = {}, {}
+        for name, (_, volume, _, variants) in SOUNDS.items():
+            self.sounds[name] = []
+            for v in range(variants):
+                x = (build(name, v) * 32767).astype(np.int16)
+                s = pygame.sndarray.make_sound(np.column_stack([x] * channels) if channels > 1 else x)
+                s.set_volume(volume)
+                self.sounds[name].append(s)
 
     def play(self, name):
-        if name not in self.sounds:
-            return
-        cd = self.cooldown_duration.get(name, 0)
-        if cd > 0:
-            if self.cooldowns.get(name, 0) > 0:
-                return
-            self.cooldowns[name] = cd
-        self.sounds[name].play()
-
-    def update(self):
-        for name in list(self.cooldowns.keys()):
-            self.cooldowns[name] -= 1
-            if self.cooldowns[name] <= 0:
-                del self.cooldowns[name]
+        """A random version, but not the one you just heard."""
+        options = [s for s in self.sounds[name] if s is not self.last.get(name)] or self.sounds[name]
+        self.last[name] = random.choice(options)
+        self.last[name].play()
 
 
 # ── Module-level interface ────────────────────────────────────────────────────
@@ -251,14 +272,9 @@ _manager = None
 
 def init_sound():
     global _manager
-    pygame.mixer.pre_init(SAMPLE_RATE, -16, 1, 512)
-    pygame.mixer.init(SAMPLE_RATE, -16, 1, 512)
+    pygame.mixer.init(SAMPLE_RATE, -16, 2, 512)
     _manager = SoundManager()
 
 def play(name):
     if _manager:
         _manager.play(name)
-
-def update():
-    if _manager:
-        _manager.update()

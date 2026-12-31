@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 import character
-from art_render import MAT, SWING_ANGLES, ball, cone
+from art_render import MAT, ball, cone
 from character import Pose
 
 MAT.update({
@@ -296,7 +296,7 @@ HUMAN = {
     # stance broken: sagged through the knees, arms hanging
     "broken": [dict(crouch=5.5, lean=l, hands=((5, 5, 7 + b), (6, -5, 7 + b))) for l, b in ((.75, 0), (.8, .4), (.85, 0), (.8, -.4))],
 }
-SWING = [dict(hand=h, twist=math.radians(h) * .3, lean=.5) for h in SWING_ANGLES]
+SWING = character.slash(1)[:character.SLASH]
 AIM   = [dict(hands=((9 - 8.5 * b, 2.4, 19.4), (10.5, -1.6, 19.4)), bow=b, crouch=.6, twist=-.12) for b in (.15, .55, 1)]
 
 

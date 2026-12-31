@@ -1,6 +1,7 @@
 # lab.py - Combat lab: one clearing to practise and tune fights.  Start: python main.py --lab
 # Change a number in weapons.py, enemy_defs.py, boss_defs.py or stance.py, restart, feel the difference.
 import math, random, pygame
+import sound
 from constants import *
 from entities import Enemy, Boss
 from forest import ForestScene
@@ -15,7 +16,7 @@ HELP = [
     "4 Iron Warden  5 bear  6 clear",
     "7 weapon  8 shield  Tab gear",
     "9 slow motion  0 endless health",
-    "H hide this",
+    "P play every sound   H hide this",
     "",
     "Left          combo",
     "Right         block, parry on flash",
@@ -26,11 +27,15 @@ HELP = [
 ]
 
 
+SOUND_PAUSE = 62        # frames between two sounds when you play them all
+
+
 class CombatLab(ForestScene):
     def __init__(self, screen, clock, save):
         self.slow, self.endless, self.show_help = False, False, True
         self.falls = 0
         self.info  = ""
+        self.tour, self.tour_wait = [], 0       # sounds still to play, for P
         super().__init__(screen, clock, save)
         self.room_intro_timer = 0
 
@@ -79,10 +84,25 @@ class CombatLab(ForestScene):
                 self.save["off_hand"] = None if self.save.get("off_hand") else "wooden_shield"
             elif e.key == pygame.K_9:    self.slow = not self.slow
             elif e.key == pygame.K_0:    self.endless = not self.endless
+            elif e.key == pygame.K_p:    self._sound_tour()
             elif e.key == pygame.K_h:    self.show_help = not self.show_help
             else:
                 rest.append(e)
         return super()._handle_events(rest)
+
+    def _sound_tour(self):
+        """Play every sound twice in a row, with its name on screen. P again stops it."""
+        self.tour = [] if self.tour else [name for name in sound.SOUNDS for _ in range(2)]
+        self.tour_wait = 0
+        self.info = ""
+
+    def _update_tour(self):
+        self.tour_wait -= 1
+        if self.tour_wait <= 0:
+            name = self.tour.pop(0)
+            sound.play(name)
+            self.info      = f"SOUND  {name}"
+            self.tour_wait = SOUND_PAUSE * (2 if name in ("boss_death", "phase2", "quake") else 1)
 
     def _land_hit(self, target, damage, nx, ny, data):
         hp, stance = target.hp, target.stance.value
@@ -93,6 +113,8 @@ class CombatLab(ForestScene):
         if self.slow:
             self.clock.tick(FPS // 3)
         super()._update(events)
+        if self.tour:
+            self._update_tour()
         sp = self.player
         if self.endless:
             sp.hp = sp.hp_max

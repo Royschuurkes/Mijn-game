@@ -278,7 +278,6 @@ class BaseLevel(EquipMenu):
             self._draw()
             pygame.display.flip()
             self.tick += 1
-            sound.update()
 
     # ═════════════════════════════════════════════════════════════════════════
     #  INPUT
@@ -677,6 +676,7 @@ class BaseLevel(EquipMenu):
         keys  = pygame.key.get_pressed()
         mouse = pygame.mouse.get_pos()
 
+        sp.targets = self.enemies + ([self.boss] if self.boss else [])
         if not self.item_choice_active:
             sp.handle_events(events)
             sp.update(keys, mouse, int(self.cam_x), int(self.cam_y), self.is_blocked)
@@ -767,7 +767,7 @@ class BaseLevel(EquipMenu):
             sound.play("armor_clank")
         else:
             self.particles.blood_splatter(target.x, target.y, angle)
-            sound.play("sword_hit")
+            sound.play(("hit_light", "hit", "hit_heavy")[max(0, min(2, impact - 1))])
         self.damage_numbers.add(target.x, target.y - 20, f"{int(damage)}!" if crit else damage,
                                 color_override=crit, override_color=(255, 160, 60))
 
@@ -791,7 +791,7 @@ class BaseLevel(EquipMenu):
         self.bursts.append(graphics.Quake(sp.x, sp.y, sp.move["blast"]))
         self.shake.start(16, 22)
         self._camera_punch(1.10)
-        sound.play("boss_death")
+        sound.play("quake")
         for _ in range(18):
             a, v = random.uniform(0, math.tau), random.uniform(2, 6)
             self.particles.particles.append(Particle(sp.x, sp.y, math.cos(a) * v, math.sin(a) * v,
@@ -892,7 +892,7 @@ class BaseLevel(EquipMenu):
             self.boss._charge_warned = True
             self.shake.start(5, 8)
             self.flash.start(40)
-            sound.play("finisher_charge")
+            sound.play("growl")
 
         if self.boss and self.boss.state != "charge_windup":
             if hasattr(self.boss, '_charge_warned'):
@@ -931,7 +931,7 @@ class BaseLevel(EquipMenu):
                 # Screen shake + camera punch on landing
                 self.shake.start(16, 22)
                 self._camera_punch(1.12)
-                sound.play("boss_death")  # heavy impact sound
+                sound.play("quake")
                 # Dust particles at landing
                 import effects as _fx
                 for _ in range(20):
@@ -1011,7 +1011,7 @@ class BaseLevel(EquipMenu):
         reduction = (sp._block_stats() or {}).get("reduction", 0)
         result    = sp.handle_block(damage, from_x, from_y, can_parry)
         if result in ("block", "broken"):
-            sound.play("shield_block")
+            sound.play("block_wood" if sp._shield() else "block_metal")
             self.particles.sword_sparks(sp.x, sp.y, math.degrees(math.atan2(sp.y - from_y, sp.x - from_x)))
             self._chip_damage(damage * (1 - reduction), from_x, from_y)
         if result == "broken":

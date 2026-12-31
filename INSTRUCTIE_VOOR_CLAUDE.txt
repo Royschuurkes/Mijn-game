@@ -354,10 +354,13 @@ Remaining Phase 4 work:
 WHERE WE LEFT OFF (31 December 2026, branch nieuwe-art)
 
 Done: all art for player and enemies, armor system, combat proof round 1 (no stamina, dodge slots,
-own stance, weapon in the hand, styles: sword, sword + shield, hammer). Roy still has to play it: python main.py --lab  (tune until it feels good, then go on).
+own stance, weapon in the hand, styles: sword, sword + shield, hammer), and after Roy's feedback the
+smoothness round (whole-body swings, adaptive step, enemies that tear loose, new sounds).
+Roy still has to play and hear it: python main.py --lab  (P plays every sound; Claude cannot listen,
+so Roy's ears decide). Sounds that still disappoint: tune sound.py, or CC0 recordings (ask first).
 
 Order agreed with Roy; one step at a time, stop after each step:
-1. Combat proof  <- HERE, round 1 waits for Roy's feedback
+1. Combat proof  <- HERE, the smoothness round waits for Roy's feedback
    Round 2: light weapons and dual wield (right = leaping stab, again = flurry of stabs)
    Round 3: shortbow, longbow, crossbow; then wand (quick, homing) and staff (slow, area);
    a wand in the empty hand of a light weapon makes a spellblade
@@ -375,6 +378,10 @@ Combat rules (stance.py explains the numbers):
 - Stance: a meter worn down by blows and parries. Empty = broken: helpless, extra damage,
   most of all from a heavy attack
 - Wolf stays stuck in your combo, but tears loose to leap. During the leap: only damage
+- No infinite combos: every blow holds an enemy shorter (HOLD in entities.py). After three it is
+  "defiant": blows only hurt, its stance holds, and it strikes back, with the flash as warning.
+  Parry that blow (or break its stance before) and you get a long combo
+- A step adapts: you stop in front of what you hit, never pass through it ("step" in weapons.py)
 - Iron Warden: dagger only damage, sword breaks him slowly, hammer quickly
 - Bear: swipes and charge can be parried (it reels), slam and jump must be dodged
 - A flash means: a parry works now, about 20 frames before the blow (GLINT_LEAD in entities.py)
@@ -406,11 +413,17 @@ Parry system:
 Weapon & equipment system:
 - Data-driven weapon definitions in weapons.py (sword, dagger, axe, hammer)
 - Each weapon has unique combo pattern with per-step tuning (arc, damage, timing, animation)
-- Per-weapon squash & stretch: swing_squash and hit_squash tuples per combo step
+- A swing is: wind-in, step out, turn the torso, follow through (FOLLOW, SETTLE in entities.py).
+  The next sweep starts where the last one ended; dodge, block or swing cancel the follow-through
+- Attack poses: slash(), THRUST and CHOP in character.py. Hit targets squash (hit_squash)
 - Separate main_hand (weapon) and off_hand (shield) equipment slots
 - Equip menu (Tab key) to swap weapons and equip/unequip shield
 - Save migration from old format to new equipment model
 - Player currently starts with sword only (dagger, axe, shield added back as unlockables later)
+
+Sound (sound.py, all generated at start-up with numpy):
+- Swings and dodges are filtered air without any note; hits are a thud plus flesh, metal or wood
+- 4 variants per sound, never the same twice in a row; volumes and echo in the SOUNDS table
 
 Hitstop:
 - Hitstop on all melee hits (configurable per combo step in weapons.py)

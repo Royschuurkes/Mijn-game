@@ -161,7 +161,6 @@ def ground(N=240):
     return im
 
 # ---------------------------------------------------------------- sheets
-SWING_ANGLES = list(range(-120, 121, 30))             # sword angles relative to facing
 
 def build(task):
     kind, *rest = task
