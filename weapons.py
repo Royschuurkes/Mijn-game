@@ -30,6 +30,7 @@
 #                  "stabl": stab with the left hand, "cross": both blades, hits twice, "poke": from behind a shield, "pounce": both points ahead
 #                  "rise" (right hip to over the left shoulder), "cut" (from there down to the right)
 #                  "thrust" (leans back first), "stab" (short, keeps going), "overhead", "spin", "leap"
+#                  "shadow": slips through an enemy, see SHADOW_STEP
 #   windup       - frames before the swing starts
 #   swing_frames - how long the swing lasts
 #   cooldown     - combo step: frames from the start of the swing until the next one can start
@@ -53,6 +54,20 @@
 #   hitstop, shake_strength, shake_duration, hit_squash - how it feels
 
 HAND_REACH = 19         # pixels from the body to a stretched out hand
+
+# Special of the light weapons. Costs a dodge: he slips straight through an enemy and stabs it in
+# the back. Nothing can hit him until the stab comes out. Was the enemy just attacking? Then the
+# attack breaks off and "power" counts: (damage, stance) multiplier.
+SHADOW_STEP = {
+    "anim": "shadow", "swing_frames": 9, "cooldown": 0, "commit": 99, "arc": 0,
+    "range": 190,       # how far away the enemy may be: more than the distance a wolf leaps from
+    "free": 90,       # how far he slips without an enemy
+    "stab": {
+        "anim": "stab", "backstab": True, "windup": 4, "swing_frames": 8, "cooldown": 18, "commit": 12,
+        "arc": 0, "tolerance": 40, "damage_mult": 2.2, "stance_mult": 3.0, "impact_bonus": 1, "power": (2.0, 3.0),
+        "reach": 6, "step": 24,
+        "hitstop": 7, "shake_strength": 9, "shake_duration": 12, "hit_squash": (1.8, 0.4)},
+}
 
 WEAPONS = {
     # ── Medium: quick enough to react with, blocks by itself ─────────────────
@@ -102,6 +117,7 @@ WEAPONS = {
             "distance": 82, "height": 11, "arc": 0, "damage_mult": 2.2, "stance_mult": 2.0,
             "impact_bonus": 1, "tolerance": 28, "reach": 6,
             "hitstop": 5, "shake_strength": 7, "shake_duration": 10, "hit_squash": (1.6, 0.5)}],
+        "special": SHADOW_STEP,
         "combo": [
             {"anim": "stab", "windup": 4, "swing_frames": 6, "cooldown": 11,  # one stab, as often as you like
              "arc": 0, "tolerance": 30, "damage_mult": 1.3, "reach": 6, "step": 16,
@@ -122,6 +138,7 @@ WEAPONS = {
             "distance": 82, "height": 12, "arc": 0, "damage_mult": 2.0, "stance_mult": 2.0,
             "impact_bonus": 1, "tolerance": 28, "reach": 6,
             "hitstop": 6, "shake_strength": 8, "shake_duration": 11, "hit_squash": (1.7, 0.45)}],
+        "special": SHADOW_STEP,
         "combo": [
             {"anim": "stab", "windup": 5, "swing_frames": 7, "cooldown": 14,
              "arc": 0, "tolerance": 30, "damage_mult": 1.3, "reach": 6, "step": 18,
@@ -189,6 +206,7 @@ DUAL = {
          "push": 6.0,        # throws them back, just far enough for a rush
          "hitstop": 5, "shake_strength": 8, "shake_duration": 11, "hit_squash": (1.7, 0.45)},
     ],
+    "backstab": {"anim": "pounce", "hand": 0, "damage_mult": 1.5},      # after a shadow step: both blades at once
     "rush": [{          # right click: a leap behind both points ...
         "anim": "pounce", "hand": 0, "windup": 6, "swing_frames": 15, "cooldown": 0, "commit": 15,
         "distance": 82, "height": 22, "arc": 0, "damage_mult": 0.9, "stance_mult": 1.6,

@@ -25,6 +25,8 @@ HELP = [
     "  (light)     dash and stab, with",
     "              two: many stabs",
     "Both together special attack",
+    "  (light)     slip through an enemy,",
+    "              costs a dodge",
     "Space         dodge",
     "  then left   lunge",
 ]

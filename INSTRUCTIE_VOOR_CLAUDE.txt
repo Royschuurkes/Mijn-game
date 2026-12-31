@@ -110,8 +110,11 @@ Combat, the basic melee kit (weapons.py). Left click = the combo of every weapon
 - Longsword: rise, cut, thrust. Right = block and parry. Special = whirlwind. Not for two hands
 - Hammer: right (hold) = charged blow, special = leap with earthquake. Cannot block
 - Shield, next to a light weapon or longsword: right = strong block, wider parry window
-- Special = right and left pressed TOGETHER (within 10 frames, TOGETHER in entities.py). Light
-  weapons have none yet
+- Special = right and left pressed TOGETHER (within 10 frames, TOGETHER in entities.py)
+- Shadow step (SHADOW_STEP), the special of light weapons, also with a shield: costs a dodge, slips
+  through the enemy you aim at and stabs it in the back. Untouchable until the stab. If it was just
+  attacking, the attack breaks off and the stab does double damage and triple stance damage. The
+  bear takes that damage too, but does not stop for it. Fits a stealth system later
 - Left while your guard is already up = one slow stab. A shield stays up while you do it
 - Left right after a dodge = lunge, and the combo can follow after a short breather. It costs the
   dodge. Sprint + left is just the combo

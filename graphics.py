@@ -72,10 +72,11 @@ def draw_sprite(surface, img, sx, sy, scale_x=1.0, scale_y=1.0, glow=None, squas
     surface.blit(img, (sx - w // 2, int(sy + FEET - ground)))
 
 
-def draw_ghost(surface, img, sx, sy, alpha):
-    """Pale blue afterimage of a sprite."""
+def draw_ghost(surface, img, sx, sy, alpha, dark=False):
+    """Pale blue afterimage of a sprite, or a dark purple one."""
     img = img.copy()
-    img.fill((90, 130, 200), special_flags=pygame.BLEND_RGB_ADD)
+    if dark: img.fill((60, 40, 80), special_flags=pygame.BLEND_RGB_MULT)
+    img.fill((34, 14, 66) if dark else (90, 130, 200), special_flags=pygame.BLEND_RGB_ADD)
     img.set_alpha(alpha)
     draw_sprite(surface, img, int(sx), int(sy))
 

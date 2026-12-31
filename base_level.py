@@ -748,7 +748,10 @@ class BaseLevel(EquipMenu):
         sp      = self.player
         swing   = sp.swing_timer > 0
         heavy   = swing and sp.big_move
-        crit    = target.broken
+        ambush  = swing and sp.ambush
+        crit    = target.broken or ambush
+        if ambush and target is not self.boss:      # the bear only stops for a parry or a broken stance
+            target.ambushed()
         damage *= target.damage_factor(heavy)
         impact, stance = sp.hit_power()
         hitstop = data.get("hitstop", 2)
@@ -775,7 +778,7 @@ class BaseLevel(EquipMenu):
             stab  = sp.move["anim"] in STABS
             if not blunt:
                 sound.play("hit_stab" if stab else "hit_blade")
-            if blunt or impact >= 3:
+            if blunt or ambush or impact >= 3:
                 sound.play("hit_heavy")
         self.damage_numbers.add(target.x, target.y - 20, f"{int(damage)}!" if crit else damage,
                                 color_override=crit, override_color=(255, 160, 60))
@@ -909,7 +912,7 @@ class BaseLevel(EquipMenu):
     def _push_apart(self):
         """Bodies are solid: you cannot stand inside an enemy. Dodges and leaps do pass through."""
         sp = self.player
-        if sp.dodge_timer > 0 or sp.airborne:
+        if sp.dodge_timer > 0 or sp.airborne or sp.shadowed:
             return
         for e in self.enemies + ([self.boss] if self.boss else []):
             if getattr(e, "wolf_state", "") == "dash" or getattr(e, "state", "") in ("charge", "jump_air"):

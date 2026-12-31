@@ -212,11 +212,11 @@ class EquipMenu:
             return [(d["effect"], C_GOOD), (d["drawback"], C_BAD), ("", C_DIM), (d["lore"], C_DIM)]
         if cat == "Weapon":
             right = "charged blow" if d.get("charged") else "dash and stab" if d.get("rush") else "block and parry"
-            both  = {"spin": "whirlwind", "leap": "earthquake"}.get(d.get("special", {}).get("anim"), "none")
+            both  = {"spin": "whirlwind", "leap": "earthquake", "shadow": "shadow step"}.get(d.get("special", {}).get("anim"), "none")
             return [(f"{d['class'].capitalize()}, damage {d['damage']:.0f}, stance damage {d['stance']}", C_TEXT),
                     (f"Left: combo of {len(d['combo'])}" if len(d["combo"]) > 1 else "Left: stab", C_TEXT), (f"Right: {right}", C_TEXT),
                     ("With a second light weapon: a longer combo, and right is a dash with four quick stabs", C_GOOD)
-                    if d["class"] == "light" else (f"Right + left: {both}", C_TEXT)]
+                    if d["class"] == "light" else ("", C_DIM), (f"Right + left: {both}", C_TEXT)]
         if cat == "Shield":
             return [(f"Stops {d['block']['reduction']:.0%} of a blow, easier to parry", C_TEXT),
                     ("Right: block, then left: stab from behind it", C_TEXT),

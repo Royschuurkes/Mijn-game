@@ -139,6 +139,10 @@ class Player:
         self.ghosts       = []              # where he just was, shown behind a lunge
         self.leap_dx      = 0.0
         self.leap_dy      = 0.0
+        self.prey         = None            # shadow step: the enemy he slips through
+        self.prey_side    = (0.0, 0.0)      # ... and where he comes out, compared to it
+        self.caught       = False           # ... it was just attacking
+        self.is_blocked   = lambda tx, ty: False
 
         # Input. A press that comes slightly too early is remembered for a few frames
         self.attack_buffer  = 0
@@ -177,6 +181,21 @@ class Player:
     @property
     def airborne(self):
         return self.swing_timer > 0 and self.move["anim"] == "leap"
+
+    @property
+    def slipping(self):
+        """On his way through an enemy: only a shadow."""
+        return self.swing_timer > 0 and self.move["anim"] == "shadow"
+
+    @property
+    def shadowed(self):
+        """Nothing can hit him during a shadow step, until the stab comes out."""
+        return self.slipping or bool(self.windup and "backstab" in self.move)
+
+    @property
+    def ambush(self):
+        """This is a stab in the back of someone who was attacking."""
+        return bool(self.move and "backstab" in self.move and self.power)
 
     @property
     def dodge_max(self):
@@ -306,6 +325,8 @@ class Player:
             far = min(m["distance"], max(0.0, self.aim_dist)) / self.swing_total
             self.leap_dx, self.leap_dy = self.aim_x * far, self.aim_y * far
             self.step_in = 0.0
+        if m["anim"] == "shadow":
+            self._slip()
         if self.jumps:
             n = self._flight()
             self.fly_speed = self._step_length(m) * (1 - self.LUNGE_DRAG) / (1 - self.LUNGE_DRAG ** n)
@@ -313,10 +334,43 @@ class Player:
             self.dust      = 0.6
             if m["anim"] in STABS:
                 sound.play("thrust")
-        if self.big_move or self._weapon()["impact"] >= 3:
+        if m["anim"] == "shadow":
+            sound.play("dodge")
+        elif "backstab" in m:
+            sound.play("thrust")
+        elif self.big_move or self._weapon()["impact"] >= 3:
             sound.play("swing_heavy")
         else:
             sound.play({"thrust": "thrust", "stab": "stab", "stabl": "stab", "poke": "stab"}.get(m["anim"], "swing"))
+
+    def _slip(self):
+        """Choose whom to slip through, and where to come out: behind it, or beside it when a tree is in the way."""
+        m   = self.move
+        aim = math.degrees(math.atan2(self.aim_y, self.aim_x))
+        def rating(v):                              # close by and right where you aim
+            dx, dy = v.x - self.x, v.y - self.y
+            return math.hypot(dx, dy) / m["range"] + abs(angle_diff(aim, math.degrees(math.atan2(dy, dx)))) / self.AIM_CONE
+        def fits(v):
+            dx, dy = v.x - self.x, v.y - self.y
+            return (math.hypot(dx, dy) - v.radius < m["range"] and getattr(v, "state", "") != "jump_air"
+                    and abs(angle_diff(aim, math.degrees(math.atan2(dy, dx)))) < self.AIM_CONE)
+        self.step_in = 0.0
+        self.prey    = min(filter(fits, self.targets), key=rating, default=None)
+        self.caught  = bool(self.prey and self.prey.attacking)
+        self.dodge_burst_pending = True
+        if not self.prey:
+            self.leap_dx, self.leap_dy = (v * m["free"] / self.swing_total for v in (self.aim_x, self.aim_y))
+            return
+        v    = self.prey
+        way  = math.atan2(v.y - self.y, v.x - self.x)
+        far  = v.radius + self.RADIUS + 14
+        self.lock_fx, self.lock_fy = self.fx, self.fy = math.cos(way), math.sin(way)
+        self.prey_side = (self.x - v.x, self.y - v.y)       # no room anywhere: he stays where he is
+        for turn in (0, 30, -30, 60, -60, 90, -90):
+            side = math.cos(way + math.radians(turn)) * far, math.sin(way + math.radians(turn)) * far
+            if self._free(v.x + side[0], v.y + side[1]):
+                self.prey_side = side
+                break
 
     SWAY_BACK = -1.6        # speed of the small step back before a thrust
     STEP_DRAG = 0.78        # how much speed of a step is left every frame
@@ -399,13 +453,19 @@ class Player:
         move = self._special()
         if not move:
             return False
-        fresh = (self.kind == "combo" and not self.dodge_timer and not self.hit_ids
+        fresh = (self.kind in ("combo", "rush") and not self.dodge_timer and not self.hit_ids
                  and (self.windup or (self.swing_timer and self.move_age <= self.TOGETHER)))
         charging = self.charging and self.kind == "charged"
         if self.flinch_timer or self.stun_timer or not (self._ready() or fresh or charging):
             return False
+        slip = move["anim"] == "shadow"
+        if slip and not self._spend_dodge():
+            self.special_buffer = 0
+            return False
         self._stop_move()
         self.blocking = False
+        if slip:
+            self.queue = [{**move["stab"], **DUAL["backstab"]} if self._off_weapon() else move["stab"]]
         if "charge" in move:
             self._begin_charge(move, "special")
         else:
@@ -427,17 +487,25 @@ class Player:
         if (not held and self.charging >= self.CHARGE_MIN) or self.charging > full + self.CHARGE_WAIT:
             self._begin(self.move, self.kind, power=min(1.0, self.charging / full))
 
+    def _spend_dodge(self):
+        """Use a dodge slot. False when there is none left."""
+        if self.dodges <= 0:
+            if not self.no_dodge_flash:
+                sound.play("denied")
+            self.no_dodge_flash = 24
+            return False
+        self.dodges      -= 1
+        self.dodge_refill = DODGE_WAIT + DODGE_REFILL
+        return True
+
     def _try_dodge(self):
         """Dodge in the walking direction."""
         if self.dodge_timer or self.dodge_cooldown or self.flinch_timer or self.stun_timer:
             return False
         if not self._can_cancel():
             return False
-        if self.dodges <= 0:
-            if not self.no_dodge_flash:
-                sound.play("denied")
-            self.no_dodge_flash = 24
-            self.dodge_buffer   = 0
+        if not self._spend_dodge():
+            self.dodge_buffer = 0
             return False
         speed  = DODGE_SPEED * armor_mod(self.save, "dodge_speed")
         bx, by = self.move_dx, self.move_dy
@@ -445,8 +513,6 @@ class Player:
             bx, by = self.fx, self.fy
         self._stop_move()
         self.blocking       = False
-        self.dodges        -= 1
-        self.dodge_refill   = DODGE_WAIT + DODGE_REFILL
         self.dodge_dx       = bx * speed
         self.dodge_dy       = by * speed
         self.dodge_timer    = DODGE_FRAMES
@@ -475,7 +541,7 @@ class Player:
                 self.pressed[e.button] = self.tick
                 other    = self.right_held if e.button == 1 else self.left_held
                 together = abs(self.pressed[1] - self.pressed[3]) <= self.TOGETHER
-                if other and self._special() and (together or not self._block_stats()):
+                if other and self._special() and (together or self._weapon().get("charged")):
                     self.special_buffer = self.ATTACK_BUFFER
                     self.attack_buffer  = self.block_buffer = 0
                 elif e.button == 1:
@@ -513,12 +579,13 @@ class Player:
         return True
 
     def _move(self, dx, dy, is_blocked):
+        self.is_blocked = is_blocked
+        if self._free(self.x + dx, self.y): self.x += dx
+        if self._free(self.x, self.y + dy): self.y += dy
+
+    def _free(self, x, y):
         r = self.RADIUS
-        def free(x, y):
-            return not any(is_blocked(int((x + ox) // TILE), int((y + oy) // TILE))
-                           for ox in (-r, r) for oy in (-r, r))
-        if free(self.x + dx, self.y): self.x += dx
-        if free(self.x, self.y + dy): self.y += dy
+        return not any(self.is_blocked(int((x + ox) // TILE), int((y + oy) // TILE)) for ox in (-r, r) for oy in (-r, r))
 
     # ── Per-frame update ──────────────────────────────────────────────────────
     def _speed(self):
@@ -542,6 +609,8 @@ class Player:
         self.aim_dist = math.hypot(dmx, dmy)
         if self.aim_dist > 5:
             self.aim_x, self.aim_y = normalize(dmx, dmy)
+        if self.windup and "backstab" in self.move and self.prey:      # turns around to it, wherever the mouse is
+            self.aim_x, self.aim_y = normalize(self.prey.x - self.x, self.prey.y - self.y)
         if self.facing_locked:
             self.fx, self.fy = self.lock_fx, self.lock_fy
         elif not self.stunned:
@@ -560,7 +629,12 @@ class Player:
             self.flinch_dx *= 0.8; self.flinch_dy *= 0.8
         elif self.dodge_timer > 0:
             dx, dy = self.dodge_dx, self.dodge_dy
-        elif self.airborne:
+        elif self.airborne or self.slipping or (self.shadowed and self.prey):
+            if self.shadowed and self.prey:         # keeps up with it while it moves
+                left = max(1, self.swing_timer)
+                self.caught  = self.caught or self.prey.attacking
+                self.leap_dx = (self.prey.x + self.prey_side[0] - self.x) / left
+                self.leap_dy = (self.prey.y + self.prey_side[1] - self.y) / left
             dx, dy = self.leap_dx, self.leap_dy
         elif self.lunging:
             dx, dy = self.fx * self.fly_speed, self.fy * self.fly_speed
@@ -623,7 +697,8 @@ class Player:
             if self.swing_timer == 0 and self.move["anim"] == "leap":
                 self.scale_x, self.scale_y = 1.6, 0.5
             if self.swing_timer == 0 and self.queue:
-                self._begin(self.queue.pop(0), self.kind)
+                move = self.queue.pop(0)
+                self._begin(move, self.kind, power=float(self.caught and "backstab" in move))
         if self.swing_timer == 0:
             self.facing_locked = self.rooted
         if self.combo_keep > 0 and not self.windup:
@@ -637,7 +712,7 @@ class Player:
         return bool((self.swing_timer or self.windup) and self.move.get("hyper_armor"))
 
     def take_damage(self, damage, from_x, from_y, knockback=KNOCKBACK, blocked=False):
-        if self.dodge_timer > 0 or self.flinch_cooldown > 0 or self.airborne: return False
+        if self.dodge_timer > 0 or self.flinch_cooldown > 0 or self.airborne or self.shadowed: return False
         if self.has_active_effect("invis"): return False
         if getattr(self, "god_mode", False): return False
         self.hp = max(0, self.hp - damage * armor_mod(self.save, "damage_taken"))
@@ -733,7 +808,7 @@ class Player:
 
     def sword_hits(self, targets):
         """Targets touched for the first time by this swing: (target, damage, direction x, y)."""
-        if self.swing_timer <= 0:
+        if self.swing_timer <= 0 or self.slipping:
             return []
         m      = self.move
         length = reach(self._striking(), m)
@@ -843,6 +918,7 @@ class Player:
                 index = graphics.slash_spot(back * min(1, (t + 2) / 4), self._side())
             return slash, index, fx, fy, back + shake, self._pitch(back), False
         if state == "swing":
+            if anim == "shadow": return "dash", 1, fx, fy, 165, 5, False
             head, prog = self._heading()
             if anim in ("overhead", "leap"):         # an overhead blow lands halfway, a leap at the very end
                 down = min(1.0, prog * 2) if anim == "overhead" else max(0.0, prog - 0.7) / 0.3
@@ -940,7 +1016,7 @@ class Player:
             grip   = (sx + hx, sy + hy - lift)
             tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"])
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
-            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full)))
+            parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=full or self.ambush and bool(self.windup or self.swing_timer))))
         if shield and yaw is not None:
             hx, hy, depth = self._hand(-1)
             parts.append((depth + (3 if self.blocking else 0), lambda: graphics.draw_shield(
@@ -948,12 +1024,16 @@ class Player:
 
         image = self.body.picture()
         if self.lunging:
-            self.ghosts.append([self.x, self.y - lift, image, 130])
+            self.ghosts.append([self.x, self.y - lift, image, 130, False])
+        if self.slipping:
+            self.ghosts.append([self.x, self.y, image, 200, True])
         for ghost in self.ghosts:
-            graphics.draw_ghost(surface, ghost[2], ghost[0] - cam_x, ghost[1] - cam_y, ghost[3])
-            ghost[3] -= 13
+            graphics.draw_ghost(surface, ghost[2], ghost[0] - cam_x, ghost[1] - cam_y, ghost[3], ghost[4])
+            ghost[3] -= 28 if ghost[4] else 13
         self.ghosts = [g for g in self.ghosts if g[3] > 0]
 
+        if self.slipping:                            # nothing but a shadow
+            return
         for depth, draw in parts:
             if depth < 0: draw()
         graphics.draw_sprite(surface, image, sx, sy - lift, *size, glow)
@@ -1184,6 +1264,11 @@ class Enemy:
             self.wolf_state = "recovery"
             self.wolf_timer = 40
             self.attack_cooldown = max(self.attack_cooldown, 60)
+
+    def ambushed(self):
+        """Stabbed in the back during an attack: it breaks off, whatever it was."""
+        self._cancel_attack()
+        self._calm_down()
 
     def _push(self, kind, nx, ny, frames=None):
         time, speed = REACTIONS[kind]
@@ -1723,6 +1808,9 @@ class Boss:
 
     @property
     def broken(self): return self.state == "broken"
+
+    @property
+    def attacking(self): return self.state not in ("volgen", "recovery", "broken", "reel", "jump_land")
 
     def damage_factor(self, heavy):
         if not self.broken:
