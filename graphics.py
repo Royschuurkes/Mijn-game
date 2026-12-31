@@ -170,40 +170,10 @@ def draw_hammer(surface, start, end, golden=False):
                  (start[0] - r * SCALE, start[1] - r * SCALE))
 
 
-def draw_axe(surface, start, end, golden=False, edge=1):
-    """War axe: wooden shaft, one broad curved blade and a spike behind it. edge: side of the blade, 1 or -1."""
-    dx, dy = end[0] - start[0], end[1] - start[1]
-    length = math.hypot(dx, dy) or 1
-    dx /= length; dy /= length
-    length = max(length, 24) / SCALE
-    r = int(length) + 14
-    s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-    def at(along, side=0): return (round(r + dx * along - dy * side * edge), round(r + dy * along + dx * side * edge))
-    head  = length - 5                                      # where the blade sits on the shaft
-    blade = [(-2.5, 1), (-4, 5), (-8, 9), (-3.5, 11.5), (1, 12), (5, 11), (8, 8), (4, 5), (2.5, 1)]
-    spike = [(-2, -1), (0, -7), (2, -1)]
-    steel, light = ((236, 178, 60), (255, 244, 170)) if golden else ((118, 130, 152), (228, 238, 248))
-    shapes = [[at(head + a, b) for a, b in shape] for shape in (blade, spike)]
-    pygame.draw.line(s, OUTLINE, at(-6), at(length + 1), 4)
-    for shape in shapes:
-        pygame.draw.polygon(s, OUTLINE, shape)
-        pygame.draw.lines(s, OUTLINE, True, shape, 3)
-    pygame.draw.line(s, (128, 88, 54), at(-5), at(length), 2)
-    pygame.draw.line(s, (82, 54, 38), at(-4), at(3), 2)     # leather around the grip
-    for shape in shapes:
-        pygame.draw.polygon(s, steel, shape)
-    pygame.draw.lines(s, light, False, shapes[0][2:7], 2)   # the sharpened edge
-    pygame.draw.line(s, (206, 160, 78), at(head - 2, 1), at(head + 2, 1), 2)
-    surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
-                 (start[0] - r * SCALE, start[1] - r * SCALE))
-
-
-def draw_held(surface, key, grip, tip, fist, golden=False, edge=1):
-    """A weapon with the hand that holds it closed around the grip. edge: which way an axe cuts."""
+def draw_held(surface, key, grip, tip, fist, golden=False):
+    """A weapon with the hand that holds it closed around the grip."""
     if key == "hammer":
         draw_hammer(surface, grip, tip, golden)
-    elif key == "axe":
-        draw_axe(surface, grip, tip, golden, edge)
     else:
         draw_sword(surface, grip, tip, golden, heavy=key == "greatsword")
     x, y   = int(grip[0]) // 2 * 2, int(grip[1]) // 2 * 2

@@ -230,7 +230,7 @@ def slash(d, both=False):
     return frames + _settle(frames[-2])
 
 # Stabs: coil frames, then three frames of the blow itself (the last one is held), then back to rest
-COILS  = {"thrust": 3, "stab": 2, "stabl": 2, "pounce": 2, "cross": 2}
+COILS  = {"thrust": 3, "stab": 2, "stabl": 2, "pounce": 2, "cross": 2, "poke": 2}
 _COIL  = dict(hands=((-5, 6, 16.5), (6, -4.5, 16)), twist=.7, crouch=1.6, lean=-.3, feet={1: (-5, 0), -1: (3.5, 0)})
 _DEEP  = dict(hands=((-7.5, 5.5, 17), (7.5, -3.5, 17)), twist=.95, crouch=2.6, lean=-.65, feet={1: (-7, 0), -1: (4.5, 0)})
 _LUNGE = dict(hands=((7.6, 5.6, 16.5), (-3, -8, 14)), twist=-.5, crouch=2.6, lean=.8, feet={1: (8, 0), -1: (-7, 0)})
@@ -240,6 +240,12 @@ THRUST = [dict(_COIL, to={}, t=.45), _COIL, _DEEP] + _stab(_DEEP, _LUNGE)
 _READY = dict(hands=((-3.4, 6.6, 15.5), (5.5, -4.5, 16.5)), twist=.55, crouch=1.4, lean=.1, feet={1: (1, 0), -1: (-3, 0)})
 _JAB   = dict(hands=((8, 4.6, 17), (-1.5, -7.6, 14.5)), twist=-.5, crouch=2.2, lean=.65, feet={1: (6, 0), -1: (-5.5, 0)})
 STAB   = [dict(_READY, to={}, t=.45), _READY] + _stab(_READY, _JAB)
+
+# From behind a shield: it stays up in front, the sword waits at his hip and comes out beside it
+GUARD  = dict(hands=((-2, 7, 13.5), (7.6, -2.6, 16.5)), crouch=1.4, lean=.15)
+_DRAWN = dict(hands=((-5, 6.8, 14.5), (7.6, -2.8, 16.8)), crouch=1.8, lean=.05, feet={1: (-4, 0), -1: (3, 0)})
+_POKE  = dict(hands=((9.4, 5.4, 16), (5.6, -4, 16.5)), twist=-.15, crouch=2.2, lean=.6, feet={1: (-3, 0), -1: (6, 0)})
+POKE   = [dict(_DRAWN, to=GUARD, t=.45), _DRAWN] + _stab(_DRAWN, _POKE)
 
 def mirror(pose):
     """The same pose with left and right swapped."""
@@ -271,6 +277,7 @@ ANIMS = {
     "slashr": slash(1), "slashl": slash(-1), "slashr2": slash(1, both=True), "thrust": THRUST, "chop": CHOP,
     "rise": diagonal(RISE), "cut": diagonal(CUT), "stab": STAB,
     "stabl": [mirror(p) for p in STAB], "pounce": POUNCE, "cross": CROSS,
+    "guard": [GUARD], "poke": POKE,
     "dash":  [dict(step=.2, lean=1.1, hands=HANDS_BACK), dict(step=.3, lean=1.3, hands=HANDS_BACK)],
     "hurt":  [dict(lean=-.6, breath=-.6, hands=((2.5, 8, 18), (3, -8, 18)))],
     # first frame stands still, the rest walks with the weapon raised

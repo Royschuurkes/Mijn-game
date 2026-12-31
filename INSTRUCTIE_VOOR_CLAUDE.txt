@@ -103,20 +103,21 @@ Movement:
 - Spacebar = dodge (with i-frames)
 - Shift HOLD = sprint
 
-Combat, one rule for every weapon:
-- Left click = the combo. Right click = what the other hand does. Right + left = special attack
-- Medium weapon: right = block and parry, right + left = whirlwind: one wild turn that throws
-  everyone off you. Later: items for a "whirlwind build" that spins longer ("spins" in weapons.py)
-- Weapon + shield: right = strong block, wider parry window. A shield only changes the right button:
-  right + left stays the special attack of the weapon. Never the combo from behind a guard
-- Two-handed: right (hold) = charged blow, right + left = leap with earthquake; cannot block
-- Light weapon: weak block, no parry, no special yet: right + left = one slow stab (GUARD_STAB)
-- Two light weapons (DUAL in weapons.py, off_hand holds the second one): left = stab right, stab left, cut
-  with both (hits twice). Right = leaping stab, right again = flurry right-left-right-left. No block at all:
-  attack or dodge. Most hits of all styles, little stance damage: made for later "on hit" buffs
-- Every weapon: sprint + left = a long lunge, sword and dagger behind the point, axe and hammer as a
-  jumping blow. Hits hard, but you are stuck for a moment after it ("commit" and "cooldown" in "lunge")
-- Attacking straight out of a dodge: the first blow of the combo with a longer step
+Combat, the basic melee kit (weapons.py). Left click = the combo of every weapon:
+- Dagger, short sword: one stab that keeps going. Right = rush: a dash that ends in a stab
+- Two of those (DUAL): stab, stab, cross that throws enemies far back, so that right catches up with
+  them. Right = a leap with both points and four quick stabs, all from one click. Cannot block
+- Longsword: rise, cut, thrust. Right = block and parry. Special = whirlwind. Not for two hands
+- Hammer: right (hold) = charged blow, special = leap with earthquake. Cannot block
+- Shield, next to a light weapon or longsword: right = strong block, wider parry window
+- Special = right and left pressed TOGETHER (within 10 frames, TOGETHER in entities.py). Light
+  weapons have none yet
+- Left while your guard is already up = one slow stab. A shield stays up while you do it
+- Left right after a dodge = lunge, and the combo can follow after a short breather. It costs the
+  dodge. Sprint + left is just the combo
+- No free dash covers more ground than a dodge (96 pixels), or nobody would dodge
+- The war axe did not feel unique and is out for now (it is in git: commit c5eb9de)
+- Later: items for a "whirlwind build" that spins longer ("spins" in weapons.py)
 
 There is NO stamina. Nothing may stop the player from acting:
 - Dodge slots: 2 to start with. After 1.5 s without dodging they return, one per second
@@ -365,7 +366,7 @@ Done: all art for player and enemies, armor system, combat proof round 1 (no sta
 own stance, weapon in the hand, styles: sword, sword + shield, hammer), and after Roy's feedback the
 smoothness round (whole-body swings, adaptive step, enemies that tear loose, new sounds) and the
 power round (diagonal sword blows, dagger that only stabs, heavier impact, sharper sword sounds),
-the sprint lunge (a big jump for every weapon, with a real pause after landing), and round 2:
+the lunge (now after a dodge, no longer out of a sprint), and round 2:
 short sword and dual wielding. In the menu F puts a light weapon in the left hand, in the lab key 8.
 Roy still has to play and hear it: python main.py --lab  (P plays every sound; Claude cannot listen,
 so Roy's ears decide). Sounds that still disappoint: tune sound.py, or CC0 recordings (ask first).
@@ -374,7 +375,8 @@ Art style decided: simple pixel art, but the player is drawn LIVE from balls and
 A trial with a far more detailed style (commit 3dbf901) felt stiff and was dropped. Feel comes from
 movement, impact, light and particles, not from more detail. Order of this "feel" round:
   a. Player live: new run (stride() in puppet.py), smooth transitions, waving scarf and cape: DONE,
-     Roy has to play it: python main.py --lab
+     Roy likes it. What he holds stays in front of him, only an empty hand swings along.
+     The melee kit was redone after that: Roy has to play it: python main.py --lab
   b. Impact: blood, shine over the sword, bodies that jolt along with a blow
   c. Enemies live too. Mind the speed: the player costs about 4 ms per frame on Roy's laptop, so
      groups need something clever (share pictures, or every other frame)
@@ -432,7 +434,7 @@ Parry system:
 - Wolf mid-attack is interrupted on parry (state reset to recovery)
 
 Weapon & equipment system:
-- Data-driven weapon definitions in weapons.py (sword, dagger, short sword, axe, hammer)
+- Data-driven weapon definitions in weapons.py (sword, dagger, short sword, hammer)
 - Each weapon has unique combo pattern with per-step tuning (arc, damage, timing, animation)
 - A swing is: wind-in, step out, turn the torso, follow through (FOLLOW, SETTLE in entities.py).
   The next sweep starts where the last one ended; dodge, block or swing cancel the follow-through
@@ -444,7 +446,7 @@ Weapon & equipment system:
 - Separate main_hand (weapon) and off_hand (shield) equipment slots
 - Equip menu (Tab key) to swap weapons and equip/unequip shield
 - Save migration from old format to new equipment model
-- Player currently starts with sword only (dagger, axe, shield added back as unlockables later)
+- Player currently starts with sword only (dagger, shield added back as unlockables later)
 
 Sound (sound.py, all generated at start-up with numpy):
 - Swings are air plus the hiss of an edge; hits are a cut (or thud) plus flesh, metal or wood

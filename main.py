@@ -35,6 +35,8 @@ def main(test=False, lab=False):
     sound.init_sound()
 
     save  = load_test_save() if test or lab else load_save()
+    if save.get("main_hand") not in WEAPONS:        # a weapon that is out of the game for now
+        save["main_hand"] = "sword"
     scene = "lab" if lab else "forest" if test else "hub"
 
     while True:

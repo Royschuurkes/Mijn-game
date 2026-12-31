@@ -735,7 +735,7 @@ class BaseLevel(EquipMenu):
             self.shake.kick(-sp.fx, -sp.fy, 7 * sp.dust)
             sp.dust = 0
         for hit in sp.sword_hits(targets):
-            self._land_hit(*hit, sp.move)
+            self._land_hit(*hit, sp.blow)
         if sp.landed:
             sp.landed = False
             self._quake(sp)

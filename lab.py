@@ -20,13 +20,13 @@ HELP = [
     "",
     "Left          combo",
     "Right         block, parry on flash",
+    "  then left   stab from your guard",
     "  (hammer)    hold: heavy blow",
-    "Right + left  special attack",
-    "  (light)     one slow stab",
-    "TWO LIGHT WEAPONS: right = leaping",
-    "  stab, right again = flurry",
-    "Shift sprint  + left: lunge",
+    "  (light)     dash and stab, with",
+    "              two: many stabs",
+    "Both together special attack",
     "Space         dodge",
+    "  then left   lunge",
 ]
 
 

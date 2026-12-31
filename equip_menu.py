@@ -44,7 +44,7 @@ class EquipMenu:
     def _inv_items(self):
         """Flat list of everything the player owns."""
         save = self.save
-        rows  = [("Weapon", k, WEAPONS.get(k, {})) for k in save.get("inventory_weapons", ["sword"])]
+        rows  = [("Weapon", k, WEAPONS[k]) for k in save.get("inventory_weapons", ["sword"]) if k in WEAPONS]
         rows += [("Shield", k, SHIELDS.get(k, {})) for k in save.get("inventory_shields", [])]
         rows += [(SLOTS[a["slot"]], k, a) for k, a in ARMOR.items() if k in save.get("inventory_armor", [])]
         rows += [(ITEMS[k]["type"].title(), k, ITEMS[k]) for k in save.get("items", []) if k in ITEMS]
@@ -211,15 +211,16 @@ class EquipMenu:
         if key in ARMOR:
             return [(d["effect"], C_GOOD), (d["drawback"], C_BAD), ("", C_DIM), (d["lore"], C_DIM)]
         if cat == "Weapon":
-            right = "charged blow" if d.get("charged") else "block and parry" if d["block"]["parry"] else "weak block"
+            right = "charged blow" if d.get("charged") else "dash and stab" if d.get("rush") else "block and parry"
             both  = {"spin": "whirlwind", "leap": "earthquake"}.get(d.get("special", {}).get("anim"), "none")
             return [(f"{d['class'].capitalize()}, damage {d['damage']:.0f}, stance damage {d['stance']}", C_TEXT),
                     (f"Left: combo of {len(d['combo'])}" if len(d["combo"]) > 1 else "Left: stab", C_TEXT), (f"Right: {right}", C_TEXT),
-                    ("With a second light weapon: leaping stab, then a flurry. No block", C_GOOD)
+                    ("With a second light weapon: a longer combo, and right is a dash with four quick stabs", C_GOOD)
                     if d["class"] == "light" else (f"Right + left: {both}", C_TEXT)]
         if cat == "Shield":
             return [(f"Stops {d['block']['reduction']:.0%} of a blow, easier to parry", C_TEXT),
-                    ("Right: block. Your weapon keeps its special attack", C_TEXT)]
+                    ("Right: block, then left: stab from behind it", C_TEXT),
+                    ("Right + left together: special attack of your weapon", C_TEXT)]
         lines = [(line, C_DIM) for line in d.get("description", "").split("\n")
                  if "[Q" not in line and "charges" not in line]
         if cat == "Active":
