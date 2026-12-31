@@ -8,6 +8,8 @@ from level_manager import LevelManager, generate_floor_graph, OPPOSITE
 from items import ITEMS, RARITY_COLOR, RARITY_NAME, pick_items
 from armor import ARMOR, ARMOR_COLOR, armor_mod, chest_pool, owns_armor
 from equip_menu import EquipMenu
+from shots import ShotRules, draw_on_body
+from weapons import MARK_DAMAGE, MARK_STANCE, reach
 import graphics
 import puppet
 import sound
@@ -20,7 +22,7 @@ def pulse_color(base, highlight, t, speed=0.08):
     return tuple(int(base[i] + (highlight[i] - base[i]) * f) for i in range(3))
 
 
-class BaseLevel(EquipMenu):
+class BaseLevel(EquipMenu, ShotRules):
     """Base class for all levels. Override the abstract methods for level-specific behavior."""
 
     def __init__(self, screen, clock, save):
@@ -112,6 +114,7 @@ class BaseLevel(EquipMenu):
             self.player.flinch_cooldown = 0
 
         self.arrows             = []
+        self._clear_shots()
         self.shake              = ScreenShake()
         self.freeze             = FreezeFrames()
         self.particles          = ParticleSystem()
@@ -682,6 +685,7 @@ class BaseLevel(EquipMenu):
         self._update_nearby_ground_item()
         self._update_dodge_trail()
         self._update_sword_hits()
+        self._update_shots()
         self._flying_bodies()
         self._update_enemies(block)
         self._update_arrows(block)
@@ -732,6 +736,12 @@ class BaseLevel(EquipMenu):
             self.bursts.append(graphics.Rubble(sp.x - sp.fx * 8, sp.y - sp.fy * 8, int(12 * sp.dust), 0.5))
             self.shake.kick(-sp.fx, -sp.fy, 7 * sp.dust)
             sp.dust = 0
+        wave = sp.move if sp.swing_timer and "wave" in sp.move else None
+        if wave:
+            far = reach(sp._striking(), wave)
+            if sp.move_age == 0:
+                self._gust(wave, far)
+            self._sweep_arrows(far, wave["tolerance"])
         for hit in sp.sword_hits(targets):
             self._land_hit(*hit, sp.blow)
         if sp.landed:
@@ -741,17 +751,26 @@ class BaseLevel(EquipMenu):
             sp.slammed = False
             self._ground_breaks(*sp.blast_spot(), sp.move["blast"], 0.6 + sp.power * 0.4)
 
-    def _land_hit(self, target, damage, nx, ny, data):
-        """One blow lands on one target: damage, reaction, and everything you see and hear."""
+    def _land_hit(self, target, damage, nx, ny, data, shot=None):
+        """One blow lands on one target: damage, reaction, and everything you see and hear.
+        shot: the arrow, spark or fire that did it, see shots.py. None = the weapon in his hand."""
         sp      = self.player
-        swing   = sp.swing_timer > 0
-        heavy   = swing and sp.big_move
+        swing   = sp.swing_timer > 0 and not shot
+        heavy   = shot.heavy if shot else swing and sp.big_move
+        magic   = shot and shot.kind not in ("arrow", "bolt", "rain") or "wave" in data
         ambush  = swing and sp.ambush
         crit    = target.broken or ambush
         if ambush and target is not self.boss:      # the bear only stops for a parry or a broken stance
             target.ambushed()
         damage *= target.damage_factor(heavy)
-        impact, stance = sp.hit_power()
+        impact, stance = shot.power if shot else sp.hit_power()
+        marked  = target.marked and swing and sp.move.get("hand") == 1
+        if marked:
+            damage, stance = damage + MARK_DAMAGE, stance + MARK_STANCE
+        if shot and not getattr(target, "aggro", True):     # whoever is shot from afar wakes the others
+            for e in self.enemies:
+                if e.group_id == target.group_id:
+                    e.aggro, e.sleeping = True, False
         hitstop = data.get("hitstop", 2)
         dead    = target.take_damage_swing(damage * (20 if self.god_mode else 1), nx, ny, hitstop=hitstop,
                                            hit_squash=data.get("hit_squash"), impact=impact, stance=stance,
@@ -767,39 +786,47 @@ class BaseLevel(EquipMenu):
         reaction = target.last_reaction
         armored  = getattr(target, "edef", {}).get("armored")
         clank    = armored and reaction == "none" and not dead
-        if armored:
+        if armored and not magic:
             self.particles.sword_sparks(target.x, target.y, angle)
-        self._jolt(target, nx, ny, impact, clank, dead)
-        if clank or impact >= 2:            # steel lights up the dark for a moment
+        self._jolt(target, nx, ny, impact, clank, dead, swing)
+        if marked:
+            self._burst_mark(target, nx, ny)
+        if not magic and (clank or impact >= 2):            # steel lights up the dark for a moment
             self._light_flash(target.x, target.y, (96, 92, 70), 20 + 8 * min(4, int(impact)), 7)
-        if clank:                           # it bounces off the armor
+        if magic:                           # no edge: it burns and throws
+            if dead or impact >= 3:
+                self.blood.spray(target.x, target.y, angle, impact, 60, 20)
+        elif clank:                         # it bounces off the armor
             self.particles.sword_sparks(target.x, target.y, angle + 180)
             sound.play("armor_clank")
         else:
-            blunt = sp._weapon()["class"] == "two-handed"
-            stab  = sp.move["anim"] in STABS
-            self._bleed(target, angle, impact, 14 if stab else 55 if blunt else 26, dead)
-            if not blunt:
+            blunt = not shot and (sp._weapon()["class"] == "two-handed" or "blunt" in data)
+            stab  = shot or sp.move["anim"] in STABS
+            if not blunt or "blunt" not in data or dead:        # a kick or the wood of a staff does not cut
+                self._bleed(target, angle, impact, 14 if stab else 55 if blunt else 26, dead, swing)
+            if not blunt and not shot:
                 sound.play("hit_stab" if stab else "hit_blade")
             if blunt or ambush or impact >= 3:
                 sound.play("hit_heavy")
+        if swing and "loads" in data:       # the blow with the stock hooks the string
+            sp.load()
         self.damage_numbers.add(target.x, target.y - 20, f"{int(damage)}!" if crit else damage,
                                 color_override=crit, override_color=(255, 160, 60))
 
         is_boss = target is self.boss
         if dead:                            # the last blow counts double
             hitstop += 3
-        self.freeze.start(max(hitstop, 5) if is_boss else hitstop)
+        self.freeze.start(max(hitstop, 5) if is_boss and not shot else hitstop)
         target.rattle = hitstop + 2
         big = impact >= 3
         cut = angle                         # the line follows the blade, not the push
         if swing and sp._side():
             cut = angle + sp._side() * (60 if sp.move["anim"] in ("rise", "cut") else 85)
-        for turn in (-45, 45) if sp.move["anim"] == "cross" else (0,):
+        for turn in () if magic else (-45, 45) if swing and sp.move["anim"] == "cross" else (0,):
             self.bursts.append(graphics.Slice(target.x, target.y, cut + turn, 58 if big else 26 if impact < 2 else 42, heavy=big))
-        self.shake.kick(nx, ny, 3 + 4 * impact if swing else 6)
+        self.shake.kick(nx, ny, 3 + 4 * impact if swing else 1 + 2 * impact if shot else 6)
         self.shake.start(data.get("shake_strength", 4), data.get("shake_duration", 8))
-        if is_boss or (swing and sp._is_finisher()):
+        if is_boss and not shot or (swing and sp._is_finisher()) or shot and shot.heavy and impact >= 3:
             self._camera_punch(1.06)
         if crit and heavy:
             self.bursts.append(graphics.Burst(target.x, target.y, 90, (255, 190, 90)))
@@ -814,23 +841,23 @@ class BaseLevel(EquipMenu):
     def _light_flash(self, x, y, color, radius=40, frames=8):
         """Short burst of light. A level with darkness shows it."""
 
-    def _bleed(self, target, angle, impact, spread, dead):
+    def _bleed(self, target, angle, impact, spread, dead, swing=True):
         """Blood flies the way the blow goes: a stab is a thin jet, a hammer makes a mess."""
         sp, force = self.player, impact + (0.6 if target.broken else 0)
-        if sp.swing_timer > 0 and sp._side():           # a sweep takes it along to the side
+        if swing and sp.swing_timer > 0 and sp._side(): # a sweep takes it along to the side
             angle += sp._side() * 35
         height = 34 if target is self.boss else 20
-        for turn in (-40, 40) if sp.move["anim"] == "cross" else (0,):
+        for turn in (-40, 40) if swing and sp.move and sp.move["anim"] == "cross" else (0,):
             self.blood.spray(target.x, target.y, angle + turn, force, spread, height)
         if dead:                                        # and all around him
             self.blood.spray(target.x, target.y, angle, force + 1.5, 120, height)
 
-    def _jolt(self, target, nx, ny, impact, clank, dead):
+    def _jolt(self, target, nx, ny, impact, clank, dead, swing=True):
         """Both bodies feel a blow: the one that is hit bends with it, and yours is stopped by it."""
         far = 3 if clank else (6, 11, 16, 20)[min(3, int(impact) - 1)] + (4 if dead else 0)
         far *= 0.6 if target is self.boss else 1.0
         target.jolt.kick(nx * far, ny * far)
-        if self.player.swing_timer > 0:
+        if swing and self.player.swing_timer > 0:
             back = (0.8 + 0.7 * impact) * (1.8 if clank else 1)
             self.player.body.push(-nx * back, -ny * back)
 
@@ -1287,6 +1314,7 @@ class BaseLevel(EquipMenu):
             corpse.draw(surface, cam_x, cam_y)
         if self.boss:
             self.boss.draw_ground_effects(surface, cam_x, cam_y)
+        self._draw_shot_ground(surface, cam_x, cam_y)
 
         near = pygame.Rect(cam_x, cam_y, *surface.get_size()).inflate(180, 180)
         puppet.plan([e.body for e in self.enemies + [self.boss] * bool(self.boss) + self.corpses if near.collidepoint(e.x, e.y)], self.load)
@@ -1298,12 +1326,15 @@ class BaseLevel(EquipMenu):
                 e.rattle -= 1
                 shift = (3 if e.rattle % 2 else -3)
             queue.append((e.y + graphics.FEET, lambda e=e, shift=shift: e.draw(surface, cam_x + shift, cam_y)))
+            if e.stuck or e.marked:
+                queue.append((e.y + graphics.FEET + 0.1, lambda e=e, shift=shift: draw_on_body(surface, e, cam_x + shift, cam_y)))
         queue.append((sp.y + graphics.FEET, lambda: sp.draw(surface, cam_x, cam_y)))
         for _, draw in sorted(queue, key=lambda q: q[0]):
             draw()
         self.blood.draw_air(surface, cam_x, cam_y, graphics.FEET)
         for arrow in self.arrows:
             arrow.draw(surface, cam_x, cam_y)
+        self._draw_shots(surface, cam_x, cam_y)
         self.bursts = [b for b in self.bursts if b.draw(surface, cam_x, cam_y)]
 
         self._draw_light(surface, cam_x, cam_y)

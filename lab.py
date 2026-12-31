@@ -6,7 +6,7 @@ from constants import *
 from entities import Enemy, Boss
 from forest import ForestScene
 from map_gen import generate_forest
-from weapons import WEAPONS, equip_weapon
+from weapons import WEAPONS, equip_weapon, off_weapon
 
 SPAWN_KEYS = {pygame.K_1: "wolf", pygame.K_2: "ranged", pygame.K_3: "melee",
               pygame.K_4: "iron_warden", pygame.K_5: "boss"}
@@ -18,18 +18,24 @@ HELP = [
     "9 slow motion  0 endless health",
     "P play every sound   H hide this",
     "",
-    "Left          combo",
-    "Right         block, parry on flash",
-    "  then left   stab from your guard",
-    "  (hammer)    hold: heavy blow",
-    "  (light)     dash and stab, with",
-    "              two: many stabs",
-    "Both together special attack",
-    "  (light)     slip through an enemy,",
-    "              costs a dodge",
     "Space         dodge",
-    "  then left   lunge",
 ]
+
+# What the buttons do now: left, right, both, left after a dodge
+MOVES = {
+    "medium":     ("combo", "block, parry on flash", "whirlwind", "lunge"),
+    "light":      ("stab", "dash and stab", "slip through (a dodge)", "lunge"),
+    "dual":       ("combo", "leap and four stabs", "slip through (a dodge)", "lunge"),
+    "spellblade": ("two stabs and a gust", "spark that leaves a mark", "slip through (a dodge)", "lunge"),
+    "two-handed": ("combo", "hold: heavy blow", "earthquake", "jump and smash"),
+    "shortbow":   ("shoot, also walking", "leap back, 3 arrows", "six quick arrows", "piercing arrow"),
+    "longbow":    ("hold, let go on flash", "kick", "rain of arrows", "quick arrow"),
+    "crossbow":   ("bolt, again: load", "blow that loads", "all bolts at once", "piercing bolt"),
+    "wand":       ("sparks that seek", "gust, stops arrows", "swarm", "lance of light"),
+    "staff":      ("fire where you point", "hold: fire from below", "ring of fire", "burning swing"),
+}
+EXTRA = {"medium": "Block, then left: slow stab", "spellblade": "Stab who has a mark: it bursts",
+         "crossbow": "A dodge loads at once too", "longbow": "Flash = through everyone"}
 
 
 SOUND_PAUSE = 62        # frames between two sounds when you play them all
@@ -78,9 +84,8 @@ class CombatLab(ForestScene):
         self.player._stop_move()
 
     def _next_off_hand(self):
-        """Nothing, the shield, and with a light weapon also a second one."""
-        light = [k for k, w in WEAPONS.items() if w["class"] == "light"]
-        keys  = [None, "wooden_shield"] + (light if self.save.get("main_hand") in light else [])
+        """Nothing, the shield, and with a light weapon also a second one or a wand."""
+        keys  = [None, "wooden_shield"] + [k for k in WEAPONS if off_weapon({**self.save, "off_hand": k})]
         now   = self.save.get("off_hand")
         self.save["off_hand"] = keys[(keys.index(now) + 1) % len(keys)] if now in keys else None
         self.player._stop_move()
@@ -91,7 +96,7 @@ class CombatLab(ForestScene):
             if e.type != pygame.KEYDOWN or self.equip_menu_active:
                 rest.append(e)
             elif e.key in SPAWN_KEYS:    self._spawn(SPAWN_KEYS[e.key])
-            elif e.key == pygame.K_6:    self.enemies, self.boss, self.arrows = [], None, []
+            elif e.key == pygame.K_6:    self.enemies, self.boss, self.arrows, self.zones = [], None, [], []
             elif e.key == pygame.K_7:    self._next_weapon()
             elif e.key == pygame.K_8:
                 self._next_off_hand()
@@ -117,9 +122,9 @@ class CombatLab(ForestScene):
             self.info      = f"SOUND  {name}"
             self.tour_wait = SOUND_PAUSE * (2 if name in ("boss_death", "phase2", "quake") else 1)
 
-    def _land_hit(self, target, damage, nx, ny, data):
+    def _land_hit(self, target, damage, nx, ny, data, shot=None):
         hp, stance = target.hp, target.stance.value
-        super()._land_hit(target, damage, nx, ny, data)
+        super()._land_hit(target, damage, nx, ny, data, shot)
         self.info = f"{hp - target.hp:.0f} damage   stance -{stance - target.stance.value:.0f}   {target.last_reaction}"
 
     def _update(self, events):
@@ -137,6 +142,17 @@ class CombatLab(ForestScene):
             sp.flinch_cooldown = 120
             self.flash.start(200)
 
+    def _moves(self):
+        """Lines of help about the weapons he holds."""
+        sp   = self.player
+        kind = sp._weapon()["class"]
+        if kind == "bow": kind = self.save["main_hand"]
+        if sp._off_weapon(): kind = "spellblade" if sp._off_weapon()["class"] == "wand" else "dual"
+        moves = list(MOVES[kind])
+        if sp._shield(): moves[1] = "block, parry on flash"
+        lines = [f"{name:<14}{move}" for name, move in zip(("Left", "Right", "Both together", "Dodge, left"), moves)]
+        return lines + ([EXTRA[kind]] if kind in EXTRA else [])
+
     def _draw_hud(self):
         super()._draw_hud()
         weapon = WEAPONS[self.save.get("main_hand", "sword")]["name"]
@@ -148,8 +164,9 @@ class CombatLab(ForestScene):
         for i, text in enumerate(lines):
             self.screen.blit(self.font_s.render(text, True, (232, 214, 170)), (10, 78 + i * 17))
         if self.show_help:
-            box = pygame.Surface((334, len(HELP) * 17 + 12), pygame.SRCALPHA)
+            help_text = HELP + self._moves()
+            box = pygame.Surface((334, len(help_text) * 17 + 12), pygame.SRCALPHA)
             box.fill((14, 18, 26, 150))
-            for i, text in enumerate(HELP):
+            for i, text in enumerate(help_text):
                 box.blit(self.font_s.render(text, True, (206, 212, 220)), (8, 6 + i * 17))
             self.screen.blit(box, (SCREEN_W - box.get_width() - 10, 30))

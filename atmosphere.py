@@ -150,7 +150,7 @@ class Atmosphere:
         return int((math.sin(tick * 0.008 + phase) * 0.5 + 0.62) * 3.2) if math.sin(tick * 0.008 + phase) > -0.9 else 0
 
     # ── Every frame ───────────────────────────────────────────────────────────
-    def draw_light(self, surface, cam_x, cam_y, tick, player, eyes=()):
+    def draw_light(self, surface, cam_x, cam_y, tick, player, eyes=(), lights=()):
         """Night over the whole picture, with everything that gives light."""
         dark = self.dark
         cx, cy = cam_x // DOT, cam_y // DOT                                  # the map stays put in the world
@@ -168,6 +168,8 @@ class Atmosphere:
             r = FIRE_LIGHT[0] + int(2.5 * math.sin(t * 0.13) + 1.8 * math.sin(t * 0.31) + 1.5 * math.sin(t * 0.77))
             add(graphics.light_disc(r, FIRE_LIGHT[1]), x / DOT, y / DOT)
             add(graphics.light_disc(r // 3, (80, 44, 14)), x / DOT, y / DOT)
+        for x, y, r, color in lights:                                       # magic, in the air or in his hand
+            add(graphics.light_disc(r, color), x / DOT, y / DOT)
         for f in self.flashes:
             k = f[2] / f[3]
             add(graphics.light_disc(max(4, int(f[5] * (0.6 + 0.4 * k)) // DOT * DOT), tuple(int(v * k) // 16 * 16 for v in f[4])), f[0] / DOT, f[1] / DOT)

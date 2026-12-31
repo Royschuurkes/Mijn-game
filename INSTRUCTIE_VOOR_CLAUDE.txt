@@ -397,8 +397,18 @@ movement, impact, light and particles, not from more detail. Order of this "feel
 After that, the order agreed with Roy; one step at a time, stop after each step:
 1. Combat proof
    Round 2: light weapons and dual wield: done
-   Round 3: NEXT: shortbow, longbow, crossbow; then wand (quick, homing) and staff (slow, area);
-   a wand in the empty hand of a light weapon makes a spellblade
+   Round 3: bows and magic: DONE, Roy has to play it: python main.py --lab (7 weapon, 8 left hand; the
+   help there shows what each button does). Numbers in weapons.py, everything that flies in shots.py.
+     Short Bow  shoots while walking; right: leap back with 3 arrows; both: six quick arrows
+     Long Bow   hold and let go on the flash = through everyone; right: kick; both: rain of arrows
+     Crossbow   one bolt like a hammer; left again loads, a dodge or the stock (right) loads at once;
+                both: all bolts at once. A bot had its hands free half of the time before left could load
+     Wand       homing sparks; right: gust that throws and stops arrows (or a shield); both: swarm
+     Staff      fire that bursts where you point; right (hold): fire from below; both: ring of fire
+     Spellblade light weapon + wand: right is a spark that marks, a stab makes the mark burst
+   Every one has its own shot for left after a dodge. No ammunition, no mana: nothing to keep track of
+   LATER, asked by Roy: balance and difficulty. It is far too easy now, with shield and longsword you
+   can walk over a whole room of enemies. First Roy judges if every moveset feels good
 2. Start with nothing: a branch as first weapon, then find the others
 3. Memories: exp becomes "recollected memory"; stats Vitality, Resolve (stance, dodge slots), Strength, Magica; level at
    the fort; the Echo (a shade of yourself with your gear, holding the Memories you lost); balance
@@ -532,6 +542,7 @@ How it works:
 - character.py   — the stranger: body, animations and every visible armor piece (layers)
 - puppet.py      — draws the stranger and all enemies live: run, leaning, waving cloth, balls and cones to pixels
 - graphics.py    — shows sprites, weapons, ground and trees in the game
+- shots.py       — arrows, sparks and witchfire of the player: how they fly, hit and look
 - atmosphere.py  — light and mood of the forest: moon, shadows, mist, wind, fire, glowing eyes
 - wardrobe.py    — viewer: try on armor, watch animations, see code changes live
 

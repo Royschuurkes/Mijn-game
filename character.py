@@ -12,11 +12,12 @@ class Pose:
     """Works out where every body part is in one frame."""
     flow = None                 # an enemy that lives: how its cloth hangs (behind, aside, wind)
     def __init__(self, step=None, breath=0., lean=0., hand=None, twist=0., fall=0., hands=None, crouch=0., both=False,
-                 feet=None, rise=0., to=None, t=0., gait=None):
+                 feet=None, rise=0., to=None, t=0., gait=None, still=False):
         """step: walk phase 0..1 | hand: sword angle in degrees | hands: fixed spot (right, left)
         both: second hand on the same weapon | crouch: bent knees | fall: 0..1 dying
         feet: fixed spots, side -> (x, lift) | rise: sword hand higher or lower
-        to, t: blend towards another pose, 0..1 | gait: legs and bounce of a run, from puppet.stride"""
+        to, t: blend towards another pose, 0..1 | gait: legs and bounce of a run, from puppet.stride
+        still: the hands stay where they are when he turns his shoulders: he aims"""
         self.lean, self.twist, self.fall = lean, twist, fall
         wave = math.sin(step * 2 * math.pi) if step is not None else 0
         self.z0 = breath + abs(wave) * 1.3 - crouch
@@ -41,7 +42,7 @@ class Pose:
                 hands = ((4.6, 6.6, 12.6) if 1 in held else loose(1, -w), (5.4, -5.8, 13.6) if -1 in held else loose(-1, w))
         self.shoulder = {s: self.pt(0, s * 5, 18.8, 1) for s in (-1, 1)}
         if hands:                                                 # what he holds does not turn along with his shoulders
-            turn = lambda s: 0 if gait and s in gait["held"] else 1
+            turn = lambda s: 0 if still or gait and s in gait["held"] else 1
             self.hand = {1: self.pt(*hands[0], turn(1)), -1: self.pt(*hands[1], turn(-1))}
         elif hand is not None:
             # Past the shoulder the wrist takes over: the arm follows the blade only halfway
@@ -232,7 +233,9 @@ def slash(d, both=False):
     return frames + _settle(frames[-2])
 
 # Stabs: coil frames, then three frames of the blow itself (the last one is held), then back to rest
-COILS  = {"thrust": 3, "stab": 2, "stabl": 2, "pounce": 2, "cross": 2, "poke": 2}
+COILS  = {"thrust": 3, "stab": 2, "stabl": 2, "pounce": 2, "cross": 2, "poke": 2,
+          "shoot": 3, "loft": 3, "hop": 3, "kick": 2, "aim": 2, "bash": 2, "cast": 2, "castl": 2, "gust": 2, "gustl": 2,
+          "invoke": 2, "hurl": 2, "plant": 2}
 _COIL  = dict(hands=((-5, 6, 16.5), (6, -4.5, 16)), twist=.7, crouch=1.6, lean=-.3, feet={1: (-5, 0), -1: (3.5, 0)})
 _DEEP  = dict(hands=((-7.5, 5.5, 17), (7.5, -3.5, 17)), twist=.95, crouch=2.6, lean=-.65, feet={1: (-7, 0), -1: (4.5, 0)})
 _LUNGE = dict(hands=((7.6, 5.6, 16.5), (-3, -8, 14)), twist=-.5, crouch=2.6, lean=.8, feet={1: (8, 0), -1: (-7, 0)})
@@ -267,6 +270,48 @@ _FOLD  = dict(hands=((2.6, -6, 25.5), (3.8, 6, 24.5)), crouch=1.2, lean=-.3, fee
 _MEET  = dict(hands=((9.2, -1, 20.5), (9.6, 1, 19.5)), crouch=1.8, lean=.6, feet={1: (3, 1), -1: (-2, 0)})
 _OPEN  = dict(hands=((1, 9, 10.5), (1, -9, 10.5)), crouch=2.8, lean=.85, feet={1: (7, 0), -1: (-5.5, 0)})
 CROSS  = [dict(_FOLD, to={}, t=.45), _FOLD, _MEET, dict(_OPEN, to=_MEET, t=.3), _OPEN] + _settle(_OPEN)
+
+# Bow: the left hand holds it, the right one draws back to his cheek; his chest turns open behind the arrow
+def _blow(coils, blow, end=None): return [dict(coils[0], to={}, t=.5)] + coils + [dict(blow, to=coils[-1], t=.35), blow, end or blow] + _settle(end or blow)
+_SIDE  = {1: (-4.5, 0), -1: (4.5, 0)}
+_NOCK  = dict(hands=((6, .8, 17.6), (9, -2, 17.6)), twist=.35, crouch=.6, feet=_SIDE, still=True)
+_FULL  = dict(hands=((-3.4, 3.2, 20.6), (10.8, -1, 19.2)), twist=1, crouch=1.2, lean=-.08, feet=_SIDE, still=True)
+_LOOSE = dict(hands=((-6.4, 6, 21), (11, -2, 18.8)), twist=1.2, crouch=1.2, lean=-.2, feet=_SIDE, still=True)
+SHOOT  = _blow([_NOCK, _FULL], _LOOSE)
+_UP    = dict(_FULL, hands=((-2.6, 3, 17), (7.4, -1, 27)), lean=-.7, crouch=1.6)            # at the moon
+LOFT   = _blow([_NOCK, _UP], dict(_UP, hands=((-5, 6, 15.5), (7.6, -1.6, 27.4)), lean=-.85))
+_DIP   = dict(_FULL, hands=((.5, 2.6, 18), (10, -1.4, 17.4)), crouch=3.2, lean=.3)         # deep in his knees ...
+_FLOAT = dict(_LOOSE, crouch=-.6, lean=-.75, feet={1: (5, 3.4), -1: (8.5, 2.4)})           # ... off the ground, legs ahead ...
+HOP    = _blow([_NOCK, _DIP], _FLOAT, dict(_LOOSE, crouch=3, lean=.35, feet={1: (-6.5, 0), -1: (4, 0)}))     # ... and down
+_KNEE  = dict(hands=((2, 7, 15.5), (6, -6, 16.5)), twist=-.2, crouch=.6, lean=-.15, feet={1: (4, 9), -1: (0, 0)}, still=True)
+_KICK  = dict(hands=((-4, 8, 16), (3, -8, 18)), twist=.45, crouch=-.4, lean=-.35, feet={1: (13, 10), -1: (-4.5, 0)}, still=True)
+KICK   = [dict(_KNEE, to={}, t=.5), _KNEE] + _stab(_KNEE, _KICK)
+# Crossbow: both hands on the stock, against his shoulder
+CARRY  = dict(hands=((1.4, 4.4, 13), (7, -1.2, 13.4)), still=True)
+_SHOULDER = dict(hands=((1.6, 2.8, 18), (8.6, -.4, 17.8)), twist=.45, crouch=.9, lean=.12, feet=_SIDE, still=True)
+_KNOCK    = dict(hands=((-2.2, 3.4, 19.4), (4.8, .2, 20)), twist=.75, crouch=1.4, lean=-.42, feet={1: (-6.5, 0), -1: (4, 0)}, still=True)
+AIM    = [dict(_SHOULDER, to=CARRY, t=.5)] + [_SHOULDER, dict(_KNOCK, to=_SHOULDER, t=.2), _KNOCK, dict(_KNOCK, to=_SHOULDER, t=.55)] + _settle(_SHOULDER)
+_STOCK = dict(hands=((-4, 6, 18), (.5, -.5, 21)), twist=.8, crouch=1.6, lean=-.15, feet={1: (-4, 0), -1: (4, 0)}, still=True)
+_BUTT  = dict(hands=((9.4, .5, 19.5), (5, -5, 17)), twist=-.7, crouch=2, lean=.75, feet={1: (7, 0), -1: (-5, 0)}, still=True)
+BASH   = [dict(_STOCK, to=CARRY, t=.45), _STOCK] + _stab(_STOCK, _BUTT)
+LOAD   = [dict(hands=(h, (8, -.6, 7.4)), crouch=c, lean=.6, still=True) for h, c in (((7, .6, 7.8), 2.2), ((7, .6, 7.8), 2.6), ((1.4, 2.2, 12.6), 1.8), ((1, 2.4, 13), 1.6))]
+# Wand: a flick from the shoulder. Staff: with his whole back
+_WIND  = dict(hands=((-1.6, 8, 21.5), (5.5, -5, 15.5)), twist=.6, crouch=.8, lean=-.1, feet={1: (-3, 0), -1: (3, 0)}, still=True)
+_FLICK = dict(hands=((10, 2.4, 18.4), (-1.5, -7.4, 14.5)), twist=-.4, crouch=1.4, lean=.45, feet={1: (4.5, 0), -1: (-4.5, 0)}, still=True)
+CAST   = [dict(_WIND, to={}, t=.5), _WIND] + _stab(_WIND, _FLICK)
+_FOLDED = dict(hands=((3.4, -6.4, 19), (4.4, -4, 15)), twist=-.95, crouch=1.8, lean=.05, feet={1: (-2, 0), -1: (3.5, 0)}, still=True)
+_SWEEP  = dict(hands=((7.8, 7.4, 17.6), (1, -8, 14)), twist=.4, crouch=2.2, lean=.6, feet={1: (6, 0), -1: (-5, 0)}, still=True)
+GUST   = [dict(_FOLDED, to={}, t=.5), _FOLDED] + _stab(_FOLDED, _SWEEP)
+_CALL  = dict(hands=((1.5, 5, 29.5), (3, -8, 19)), twist=.1, crouch=.2, lean=-.35, feet={1: (-3, 0), -1: (3, 0)}, still=True)
+_SEND  = dict(hands=((8.6, 5, 21), (6.8, -7, 20)), twist=0, crouch=2, lean=.5, feet={1: (4, 0), -1: (-4, 0)}, still=True)
+INVOKE = [dict(_CALL, to={}, t=.5), _CALL] + _stab(_CALL, _SEND)
+_BACK  = dict(hands=((-3.4, 5.4, 21), (2.6, 1.6, 17.4)), twist=.85, crouch=1.4, lean=-.3, feet={1: (-5, 0), -1: (4, 0)}, still=True)
+_HURL  = dict(hands=((9, 1.4, 20), (4, -2.6, 16)), twist=-.4, crouch=2, lean=.7, feet={1: (6, 0), -1: (-5, 0)}, still=True)
+HURL   = [dict(_BACK, to={}, t=.5), _BACK] + _stab(_BACK, _HURL)
+_RAISE = dict(hands=((5.4, 2, 24), (5, -.6, 19.5)), crouch=0, lean=-.25, feet={1: (-2.5, 0), -1: (2.5, 0)}, still=True)
+_PLANT = dict(hands=((7.6, 1.4, 14), (7.2, -1, 10.6)), crouch=3.6, lean=.7, feet={1: (4.5, 0), -1: (-5.5, 0)}, still=True)
+PLANT  = [dict(_RAISE, to={}, t=.5), _RAISE] + _stab(_RAISE, _PLANT)
+
 _LAND = dict(hands=((8, 1, 10.5), (5.4, .4, 12.4)), crouch=3.6, lean=1, feet={1: (7, 0), -1: (-6, 0)})
 CHOP = [dict(hands=((1, 4.4, 23), (2.4, 1.6, 21)), twist=.3, crouch=.8, feet={1: (-3, 0), -1: (3, 0)}),
         dict(hands=((-3.4, 3.4, 27.5), (-1.2, 1.4, 26)), twist=.35, crouch=1.6, lean=-.3, feet={1: (-5, 0), -1: (4, 0)}),
@@ -280,6 +325,9 @@ ANIMS = {
     "rise": diagonal(RISE), "cut": diagonal(CUT), "stab": STAB,
     "stabl": [mirror(p) for p in STAB], "pounce": POUNCE, "cross": CROSS,
     "guard": [GUARD], "poke": POKE,
+    "shoot": SHOOT, "loft": LOFT, "hop": HOP, "kick": KICK, "aim": AIM, "bash": BASH, "carry": [CARRY], "load": LOAD,
+    "cast": CAST, "castl": [mirror(p) for p in CAST], "gust": GUST, "gustl": [mirror(p) for p in GUST],
+    "invoke": INVOKE, "hurl": HURL, "plant": PLANT,
     "dash":  [dict(step=.2, lean=1.1, hands=HANDS_BACK), dict(step=.3, lean=1.3, hands=HANDS_BACK)],
     "hurt":  [dict(lean=-.6, breath=-.6, hands=((2.5, 8, 18), (3, -8, 18)))],
     # first frame stands still, the rest walks with the weapon raised

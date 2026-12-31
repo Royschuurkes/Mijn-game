@@ -179,10 +179,130 @@ def draw_held(surface, key, grip, tip, fist, golden=False, shine=None):
         draw_hammer(surface, grip, tip, golden, shine)
     else:
         draw_sword(surface, grip, tip, golden, heavy=key == "greatsword", shine=shine)
+    draw_fist(surface, grip, fist)
+
+
+def draw_fist(surface, grip, fist):
     x, y   = int(grip[0]) // 2 * 2, int(grip[1]) // 2 * 2
     colors = art_render.MAT[fist]
     surface.fill(OUTLINE, (x - 4, y - 4, 10, 8)); surface.fill(OUTLINE, (x - 2, y - 6, 6, 12))
     surface.fill(colors[2], (x - 2, y - 4, 6, 8)); surface.fill(colors[3], (x - 2, y - 4, 4, 4))
+
+
+def _sketch(points, margin=6):
+    """Small see-through surface around these screen points: (surface, function to convert a point, where it goes)."""
+    x0, y0 = int(min(p[0] for p in points)) // 2 * 2 - margin * SCALE, int(min(p[1] for p in points)) // 2 * 2 - margin * SCALE
+    w, h   = (int((max(p[k] for p in points) - o) / SCALE) + margin for k, o in ((0, x0), (1, y0)))
+    return pygame.Surface((w, h), pygame.SRCALPHA), lambda p: (round((p[0] - x0) / SCALE), round((p[1] - y0) / SCALE)), (x0, y0)
+
+
+def _show(surface, sketch, spot):
+    surface.blit(pygame.transform.scale_by(sketch, SCALE), spot)
+
+
+def draw_bow(surface, grip, facing, yaw, pitch, length, string, fist, golden=False):
+    """Bow in the left hand. yaw, pitch: the way its upper half points. string: the hand that draws it, or None."""
+    a, p   = math.radians(yaw), math.radians(pitch)
+    along  = math.cos(a) * math.cos(p), math.sin(a) * math.cos(p) * art_render.SP - math.sin(p) * art_render.CP
+    pull   = min(1.0, math.hypot(string[0] - grip[0], string[1] - grip[1]) / 34) if string else 0
+    size   = length * (1 - 0.1 * pull)
+    bend   = length * (0.34 + 0.16 * pull)                      # the ends come back when he draws
+    flat   = abs(math.cos(p)) * 0.9                             # lying flat it bends away from the ground, not from his chest
+    bx, by = -facing[0] * (1 - flat * 0.5), -facing[1] * art_render.SP * (1 - flat * 0.5) - flat * 0.35
+    wood   = []
+    for i in range(-5, 6):
+        t = i / 5
+        b = bend * (abs(t) ** 1.7 - 0.12) - (4 if abs(t) == 1 else 0)
+        wood.append((grip[0] + along[0] * size * t + bx * b, grip[1] + along[1] * size * t + by * b))
+    nock = string or ((wood[0][0] + wood[-1][0]) / 2, (wood[0][1] + wood[-1][1]) / 2)
+    head = (grip[0] + facing[0] * 14, grip[1] + facing[1] * 14 * art_render.SP)
+    if string:                                                  # the arrow lies from his hand over the bow
+        dx, dy = grip[0] - nock[0], grip[1] - nock[1]
+        far    = math.hypot(dx, dy) or 1
+        head   = (grip[0] + dx / far * 13, grip[1] + dy / far * 13)
+    s, at, spot = _sketch(wood + [nock, head])
+    dots = [at(q) for q in wood]
+    for q in (dots[0], dots[-1]):
+        pygame.draw.line(s, (188, 180, 160), q, at(nock))
+    pygame.draw.lines(s, OUTLINE, False, dots, 5 if length > 40 else 4)
+    pygame.draw.lines(s, (112, 72, 44), False, dots, 3 if length > 40 else 2)
+    pygame.draw.lines(s, (178, 128, 78), False, dots, 1)
+    if string:
+        pygame.draw.line(s, OUTLINE, at(nock), at(head), 3)
+        pygame.draw.line(s, (255, 230, 140) if golden else (176, 130, 84), at(nock), at(head))
+        s.fill((255, 252, 226) if golden else (214, 226, 240), (*[v - 1 for v in at(head)], 2, 2))
+    _show(surface, s, spot)
+    draw_fist(surface, grip, fist)
+    if string: draw_fist(surface, string, fist)
+
+
+def draw_crossbow(surface, grip, tip, yaw, wound, loaded, fist):
+    """wound: 0..1 how far the string is back, loaded: with a bolt on it."""
+    dx, dy = (tip[0] - grip[0]), (tip[1] - grip[1])
+    a      = math.radians(yaw)
+    side   = -math.sin(a), math.cos(a) * art_render.SP
+    on     = lambda t, w=0.0: (grip[0] + dx * t + side[0] * w, grip[1] + dy * t + side[1] * w)
+    limbs  = [on(0.62, -21), on(0.8, -13), on(0.88, 0), on(0.8, 13), on(0.62, 21)]
+    butt   = on(-0.38)
+    s, at, spot = _sketch(limbs + [butt, tip])
+    nut    = at(on(0.62 - 0.45 * wound))
+    dots   = [at(q) for q in limbs]
+    pygame.draw.line(s, OUTLINE, at(butt), at(on(0.95)), 7)
+    pygame.draw.line(s, (92, 58, 38), at(butt), at(on(0.93)), 4)
+    pygame.draw.line(s, (150, 104, 64), at(butt), at(on(0.93)), 2)
+    pygame.draw.lines(s, OUTLINE, False, dots, 5)
+    pygame.draw.lines(s, (104, 114, 134), False, dots, 3)
+    pygame.draw.lines(s, (176, 188, 206), False, dots, 1)
+    for q in (dots[0], dots[-1]):
+        pygame.draw.line(s, (206, 198, 176), q, nut)
+    if loaded:
+        pygame.draw.line(s, OUTLINE, nut, at(on(1.12)), 3)
+        pygame.draw.line(s, (214, 226, 240), nut, at(on(1.12)))
+        s.fill((178, 62, 54), (nut[0] - 1, nut[1] - 1, 2, 2))
+    _show(surface, s, spot)
+    draw_fist(surface, grip, fist)
+    draw_fist(surface, on(0.42), fist)
+
+
+def _ember(s, x, y, size, colors, tick):
+    """The light at the end of a wand or staff."""
+    for grow, color in ((2, OUTLINE), (1, colors[0]), (0, colors[1])):
+        r = size + grow + (math.sin(tick * 0.17) * 0.5 if grow < 2 else 0)
+        pygame.draw.circle(s, color, (x, y), max(1, r))
+    s.fill(colors[2], (x - 1, y - 1, 2, 2) if size < 3 else (x - 1, y - 2, 3, 3))
+
+
+def draw_wand(surface, grip, tip, colors, glow, tick, fist):
+    dx, dy = tip[0] - grip[0], tip[1] - grip[1]
+    back   = (grip[0] - dx * 0.25, grip[1] - dy * 0.25)
+    crook  = (grip[0] + dx * 0.55 - dy * 0.1, grip[1] + dy * 0.55 + dx * 0.1)       # it grew like this
+    s, at, spot = _sketch([back, tip, crook], 9)
+    dots = [at(q) for q in (back, grip, crook, tip)]
+    pygame.draw.lines(s, OUTLINE, False, dots, 4)
+    pygame.draw.lines(s, (156, 118, 82), False, dots, 2)
+    _ember(s, *dots[-1], 1.7 + 1.5 * glow, colors, tick)
+    _show(surface, s, spot)
+    draw_fist(surface, grip, fist)
+
+
+def draw_staff(surface, grip, tip, colors, glow, tick, fist):
+    """A long crooked branch. Its head holds a cold fire."""
+    dx, dy = tip[0] - grip[0], tip[1] - grip[1]
+    on     = lambda t, w=0.0: (grip[0] + dx * t - dy * w, grip[1] + dy * t + dx * w)
+    foot   = on(-0.62)
+    claw   = [on(0.86), on(1.0, 0.2), on(1.2, 0.18), on(1.3, 0.04)]
+    fork   = [on(0.86), on(0.98, -0.16), on(1.14, -0.17)]
+    s, at, spot = _sketch([foot, on(1.34, 0.24), on(1.34, -0.24), tip], 9)
+    pole   = [at(q) for q in (foot, on(-0.1, 0.02), on(0.4, -0.03), on(0.86))]
+    twigs  = [[at(q) for q in line] for line in (claw, fork)]
+    pygame.draw.lines(s, OUTLINE, False, pole, 5)
+    for t in twigs: pygame.draw.lines(s, OUTLINE, False, t, 4)
+    pygame.draw.lines(s, (98, 78, 66), False, pole, 3)
+    pygame.draw.lines(s, (150, 124, 98), False, pole, 1)
+    _ember(s, *at(on(1.08)), 2.6 + 1.8 * glow, colors, tick)
+    for t in twigs: pygame.draw.lines(s, (122, 98, 78), False, t, 2)
+    _show(surface, s, spot)
+    draw_fist(surface, grip, fist)
 
 
 def draw_stab(surface, sx, sy, dx, dy, reach, prog):
@@ -229,13 +349,14 @@ def draw_slash(surface, sx, sy, start, now, reach, strength, heavy=False):
     surface.blit(pygame.transform.scale(s, (n * 2 * SCALE, n * 2 * SCALE)), (sx - n * SCALE, sy - n * SCALE - 7))
 
 
-def draw_ribbon(surface, path, strength, heavy=False):
-    """Streak behind a sweeping blade. path: (hand, tip) pairs, the last one is where the blade is now."""
+def draw_ribbon(surface, path, strength, heavy=False, colors=None):
+    """Streak behind a sweeping blade, or a burning one (colors: dark, middle, bright). path: (hand, tip) pairs, the last one is where the blade is now."""
     xs = [p[k][0] for p in path for k in (0, 1)]; ys = [p[k][1] for p in path for k in (0, 1)]
     x0, y0 = min(xs) - 4, min(ys) - 4
     s = pygame.Surface((int((max(xs) - x0) / SCALE) + 4, int((max(ys) - y0) / SCALE) + 4), pygame.SRCALPHA)
     wide = 0.62 if heavy else 0.5                           # part of the blade that leaves a streak
-    for shrink, color, alpha in ((1.0, (104, 128, 176), 100), (0.6, (182, 206, 236), 160), (0.22, (248, 252, 255), 240)):
+    dark, middle, bright = colors or ((104, 128, 176), (182, 206, 236), (248, 252, 255))
+    for shrink, color, alpha in ((1.0, dark, 190 if colors else 100), (0.6, middle, 220 if colors else 160), (0.22, bright, 240)):
         outer, inner = [], []
         for i, (grip, tip) in enumerate(path):
             w = wide * shrink * (i / (len(path) - 1)) ** 1.3

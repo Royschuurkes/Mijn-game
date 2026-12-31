@@ -226,6 +226,48 @@ def _boss_death(rng, p):
 def _roar(rng, p):          return _mix(1.8 * _voice(rng, 1.0, 70 * p, (260, 560, 1050), 0.3), 0.7 * _thud(0.6, 90, 32, 14))
 def _growl(rng, p):         return _voice(rng, 0.42, 92 * p, (340, 760, 1300), 0.4)
 
+def _string(rng, p, low, long):     # a string that snaps forward: a pluck without a clear note, and wood that knocks along
+    t = _time(long)
+    pluck = np.tanh(3 * np.sin(2 * np.pi * np.cumsum(low * p * (1 + 0.9 * np.exp(-t * 60))) / SAMPLE_RATE)) * np.exp(-t * 9 / long)
+    return _mix(0.6 * pluck, 0.7 * _burst(rng, 0.03, 1900 * p, 0.9), 0.5 * _ring(rng, 0.07, 240 * p, WOOD))
+
+def _bow_shot(rng, p):      return _mix(_string(rng, p, 150, 0.14), (0.01, 0.8 * _whoosh(rng, 0.20 / p, 900 * p, 3600 * p, 0.2, 0.5)))
+def _bow_heavy(rng, p):
+    return _mix(1.2 * _string(rng, p, 92, 0.22), (0.01, _whoosh(rng, 0.30 / p, 600 * p, 3000 * p, 0.2, 0.5)), 0.6 * _thud(0.14, 150 * p, 60 * p))
+
+def _bow_draw(rng, p):      # wood and string that creak under the tension
+    x = np.zeros(int(SAMPLE_RATE * 0.55))
+    at = np.cumsum(rng.uniform(0.012, 0.03, 40) * np.linspace(1.4, 0.7, 40)); at = at[at < 0.5]
+    for i, s in enumerate(at):
+        x[int(s * SAMPLE_RATE)] = rng.uniform(0.5, 1) * (0.4 + 0.6 * i / len(at))
+    return _mix(_band(x, 620 * p, 0.5) * 60, _band(x, 1500 * p, 0.35) * 30, 0.12 * _whoosh(rng, 0.5, 400, 900, 0.7))
+
+def _crossbow(rng, p):      # iron limbs: a hard clack with a lot behind it
+    return _mix(_thud(0.18, 210 * p, 62 * p, 34), 0.9 * _burst(rng, 0.035, 2600 * p, 0.9), 0.35 * _ring(rng, 0.14, 720 * p, METAL),
+                0.7 * _string(rng, p, 110, 0.12), (0.01, 0.7 * _whoosh(rng, 0.22 / p, 700 * p, 3200 * p, 0.2, 0.5)))
+def _crossbow_scatter(rng, p):
+    return _mix(1.3 * _crossbow(rng, p), (0.018, 0.8 * _crossbow(rng, p * 1.08)), (0.035, 0.7 * _crossbow(rng, p * 0.93)), 0.9 * _burst(rng, 0.2, 420 * p, 1.0))
+def _crossbow_load(rng, p):
+    return _mix(0.5 * _burst(rng, 0.03, 2200 * p, 0.8), (0.05, _ring(rng, 0.09, 860 * p, METAL)), (0.05, 0.9 * _thud(0.06, 280 * p, 140 * p)), (0.05, 0.6 * _burst(rng, 0.02, 3400, 0.8)))
+
+def _arrow_hit(rng, p):     return _mix(0.8 * _burst(rng, 0.03, 2500 * p, 0.8), _thud(0.10, 240 * p, 95 * p), (0.008, 0.7 * _squelch(rng, 0.12, 700 * p)))
+def _arrow_wood(rng, p):    return _mix(_ring(rng, 0.12, 210 * p, WOOD), 0.7 * _burst(rng, 0.03, 1700 * p, 0.9), (0.02, 0.25 * _ring(rng, 0.16, 460 * p, WOOD)))
+
+def _breath(rng, p, duration, low, high, peak):     # magic is air that is torn, with a hollow ring inside. No tune
+    air  = _flange(_whoosh(rng, duration, low, high, peak, 0.5), 2.4 / p, 0.4 / p, 0.9)
+    hum  = _ring(rng, duration, 190 * p, ((1, 1, 1), (1.52, 0.7, 0.9), (2.34, 0.4, 0.7))) * _hump(int(SAMPLE_RATE * duration), peak)
+    return _mix(air / np.abs(air).max(), 0.22 * hum)
+def _cast(rng, p):          return _mix(_breath(rng, p, 0.24 / p, 500 * p, 2600 * p, 0.2), 0.35 * _burst(rng, 0.04, 3200 * p, 0.7))
+def _cast_big(rng, p):      return _mix(_breath(rng, p * 0.8, 0.42 / p, 320 * p, 2400 * p, 0.2), 0.7 * _thud(0.2, 170 * p, 60 * p))
+def _gust(rng, p):          return _mix(1.2 * _whoosh(rng, 0.42 / p, 160 * p, 900 * p, 0.25), 0.5 * _breath(rng, p * 0.7, 0.35, 260, 1200, 0.25), 0.8 * _thud(0.2, 120 * p, 48 * p))
+def _spark_hit(rng, p):     return _mix(_rip(rng, 0.08, 5200 * p, 1200 * p), 0.7 * _thud(0.10, 230 * p, 85 * p), (0.01, 0.4 * _crackle(rng, 0.12, 3600, 22)))
+def _spark_burst(rng, p):
+    return _mix(1.1 * _rip(rng, 0.16, 6400 * p, 700 * p), _thud(0.26, 190 * p, 52 * p), (0.02, 0.6 * _crackle(rng, 0.25, 3400, 50)), 0.12 * _ring(rng, 0.4, 780 * p, METAL[:4]))
+def _witchfire(rng, p):     # fire that takes a breath
+    return _mix(1.1 * _whoosh(rng, 0.45 / p, 110 * p, 760 * p, 0.3), 0.4 * _breath(rng, p * 0.6, 0.4, 240, 1100, 0.3), (0.03, 0.3 * _crackle(rng, 0.35, 1500, 40)))
+def _witchfire_burst(rng, p):
+    return _mix(1.3 * _thud(0.42, 140 * p, 38 * p, 20), _burst(rng, 0.28, 380 * p, 1.1), 0.7 * _whoosh(rng, 0.5, 180 * p, 900 * p, 0.12), (0.04, 0.5 * _crackle(rng, 0.45, 1700, 70)))
+
 def _glint(rng, p):         # thin steel, just enough to warn you
     ring = _ring(rng, 0.26, 2150 * p, METAL[:4])
     return ring * np.minimum(1, _time(0.26) / 0.006)
@@ -247,6 +289,21 @@ SOUNDS = {                  # name: (function, volume, echo, variants)
     "hit_heavy":    (_hit_heavy,    0.95, 0.12, VARIANTS),
     "slam":         (_slam,         0.70, 0.12, VARIANTS),
     "quake":        (_quake,        1.00, 0.18, 2),
+    "bow_draw":     (_bow_draw,     0.26, 0.00, 2),
+    "bow_shot":     (_bow_shot,     0.45, 0.04, VARIANTS),
+    "bow_heavy":    (_bow_heavy,    0.65, 0.08, 3),
+    "crossbow":     (_crossbow,     0.75, 0.10, 3),
+    "crossbow_scatter": (_crossbow_scatter, 0.90, 0.16, 2),
+    "crossbow_load": (_crossbow_load, 0.50, 0.00, 3),
+    "arrow_hit":    (_arrow_hit,    0.62, 0.04, VARIANTS),
+    "arrow_wood":   (_arrow_wood,   0.45, 0.08, 3),
+    "cast":         (_cast,         0.36, 0.05, VARIANTS),
+    "cast_big":     (_cast_big,     0.60, 0.10, 3),
+    "gust":         (_gust,         0.70, 0.10, 3),
+    "spark_hit":    (_spark_hit,    0.50, 0.05, VARIANTS),
+    "spark_burst":  (_spark_burst,  0.85, 0.14, 3),
+    "witchfire":    (_witchfire,    0.60, 0.08, 3),
+    "witchfire_burst": (_witchfire_burst, 0.85, 0.14, 3),
     "armor_clank":  (_armor_clank,  0.55, 0.12, VARIANTS),
     "block_metal":  (_block_metal,  0.70, 0.12, VARIANTS),
     "block_wood":   (_block_wood,   0.75, 0.08, VARIANTS),

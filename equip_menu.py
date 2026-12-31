@@ -19,6 +19,14 @@ CATEGORY_COLOR = {"Weapon": (200, 156, 90), "Shield": (110, 160, 210), "Active":
                   "Passive": (180, 130, 200), "Accessory": C_GOLD,
                   **{name: C_ARMOR for name in SLOTS.values()}}
 
+RANGED_TEXT = {         # left, right, both, left after a dodge
+    "shortbow": ("quick arrows, also while you walk", "leap back and shoot three", "six arrows in a row", "an arrow through two enemies"),
+    "longbow":  ("hold to draw, let go on the flash", "kick", "rain of arrows where you point", "a quick arrow"),
+    "crossbow": ("one heavy bolt, once more to load. A dodge loads too", "blow with the stock, loads too", "all bolts at once, close by", "a bolt through two enemies"),
+    "wand":     ("sparks that find their way", "a gust that also stops arrows. With a shield: block", "a swarm of sparks", "a lance through everyone"),
+    "staff":    ("fire that bursts where you point", "hold: fire from the ground", "a ring of fire around you", "burning swing"),
+}
+
 NUMBER_KEYS = {pygame.K_1: 0, pygame.K_KP1: 0, pygame.K_2: 1, pygame.K_KP2: 1, pygame.K_3: 2, pygame.K_KP3: 2,
                pygame.K_4: 3, pygame.K_KP4: 3, pygame.K_5: 4, pygame.K_KP5: 4}
 
@@ -73,8 +81,10 @@ class EquipMenu:
         if key in ARMOR:
             toggle_armor(save, key)
         elif cat == "Weapon":
+            self.player._stop_move()
             equip_weapon(save, key)                     # there is always a weapon in hand
         elif cat == "Shield":
+            self.player._stop_move()
             toggle_off_hand(save, key)
         elif cat == "Accessory":
             save["accessory"] = None if equipped else key
@@ -91,7 +101,8 @@ class EquipMenu:
         sound.play("level_up")
 
     def _toggle_left_hand(self, entry):
-        """A light weapon goes into the left hand, next to another light one."""
+        """A light weapon or a wand goes into the left hand, next to a light one."""
+        self.player._stop_move()
         fits = entry["cat"] in ("Weapon", "Shield") and toggle_off_hand(self.save, entry["key"])
         sound.play("level_up" if fits else "denied")
 
@@ -210,12 +221,16 @@ class EquipMenu:
         key, cat, d = entry["key"], entry["cat"], entry["data"]
         if key in ARMOR:
             return [(d["effect"], C_GOOD), (d["drawback"], C_BAD), ("", C_DIM), (d["lore"], C_DIM)]
+        if key in RANGED_TEXT:
+            left, right, both, dodge = RANGED_TEXT[key]
+            return [(f"{d['class'].capitalize()}, damage {d['damage']:.0f}, stance damage {d['stance']}", C_TEXT), (f"Left: {left}", C_TEXT),
+                    (f"Right: {right}", C_TEXT), (f"Right + left: {both}", C_TEXT), (f"Left after a dodge: {dodge}", C_TEXT)]
         if cat == "Weapon":
             right = "charged blow" if d.get("charged") else "dash and stab" if d.get("rush") else "block and parry"
             both  = {"spin": "whirlwind", "leap": "earthquake", "shadow": "shadow step"}.get(d.get("special", {}).get("anim"), "none")
             return [(f"{d['class'].capitalize()}, damage {d['damage']:.0f}, stance damage {d['stance']}", C_TEXT),
                     (f"Left: combo of {len(d['combo'])}" if len(d["combo"]) > 1 else "Left: stab", C_TEXT), (f"Right: {right}", C_TEXT),
-                    ("With a second light weapon: a longer combo, and right is a dash with four quick stabs", C_GOOD)
+                    ("With a second light weapon: a longer combo, right is a leap with four stabs. With a wand: a spellblade", C_GOOD)
                     if d["class"] == "light" else ("", C_DIM), (f"Right + left: {both}", C_TEXT)]
         if cat == "Shield":
             return [(f"Stops {d['block']['reduction']:.0%} of a blow, easier to parry", C_TEXT),

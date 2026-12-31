@@ -113,7 +113,7 @@ class ForestScene(BaseLevel):
     def _draw_light(self, surface, cam_x, cam_y):
         eyes = [(e.x - cam_x + x, e.y - cam_y + graphics.FEET + y - getattr(e, "jump_height", 0), color)
                 for e in self.enemies + ([self.boss] if self.boss else []) for x, y, color in e.body.spots]
-        self.air.draw_light(surface, cam_x, cam_y, self.tick, self.player, eyes)
+        self.air.draw_light(surface, cam_x, cam_y, self.tick, self.player, eyes, self._shot_lights())
         self.air.draw_air(surface, cam_x, cam_y, self.tick, self.player)
 
     def _light_flash(self, x, y, color, radius=40, frames=8):

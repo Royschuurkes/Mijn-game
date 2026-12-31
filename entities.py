@@ -3,7 +3,7 @@ import math, random
 from functools import partial
 import pygame
 from constants import *
-from weapons import get_weapon, get_shield, off_weapon, reach, GUARD_STAB, DUAL
+from weapons import get_weapon, get_shield, off_weapon, pair, reach, GUARD_STAB
 from stance import Stance, reaction, REACTIONS, UNSHAKEABLE, BROKEN_DAMAGE, BROKEN_DAMAGE_HEAVY
 from enemy_defs import get_enemy
 from boss_defs import get_boss
@@ -12,6 +12,7 @@ from character import ANIMS, COILS, SLASH
 import graphics
 import puppet
 from effects import Jolt
+from shots import Shot, Zone, ARCANE, WITCH
 import sound
 
 
@@ -52,6 +53,12 @@ TILT = {"rise": 1, "cut": -1}                               # diagonal: the blad
 
 STABS = ("stab", "stabl", "thrust", "pounce", "poke")                # with the point
 
+# Where a bow, crossbow, wand or staff points: (angle, pitch) before the shot, and as it goes off
+POINT = {"shoot": ((0, 90), (0, 90)), "loft": ((0, 142), (0, 142)), "hop": ((0, 82), (0, 100)), "kick": ((30, 60), (40, 50)),
+         "aim": ((0, 0), (-4, 16)), "bash": ((-20, 50), (-160, 10)), "poke": ((20, 60), (0, 6)),
+         "cast": ((45, 100), (-4, 6)), "castl": ((-45, 100), (4, 6)), "gust": ((-80, 30), (40, 8)), "gustl": ((80, 30), (-40, 8)),
+         "invoke": ((0, 92), (0, 24)), "hurl": ((24, 122), (-6, 28)), "plant": ((0, 90), (0, 92))}
+
 
 def power_ease(t):
     """A blow with weight: it has to get going, then whips through and is still moving at the end."""
@@ -77,6 +84,8 @@ class Player:
     FOLLOW        = 9       # frames a swing runs on after it can no longer hit, only for show
     FOLLOW_ARC    = 42      # ... and how many degrees further
     SETTLE        = 8       # frames to come back to rest after that
+    CRANK         = 3       # how much faster a crossbow loads when you click
+    PERFECT       = 13      # frames after the flash in which a drawn bow gives a perfect shot
     AIM_CONE      = 45      # your step adapts to enemies this many degrees around your aim
 
     def __init__(self, x, y, save):
@@ -144,6 +153,11 @@ class Player:
         self.prey_side    = (0.0, 0.0)      # ... and where he comes out, compared to it
         self.caught       = False           # ... it was just attacking
         self.is_blocked   = lambda tx, ty: False
+        self.fired        = []              # shots and zones that just left, the level takes them over
+        self.perfect      = False           # let go exactly on the flash
+        self.loaded       = True            # crossbow: a bolt is ready ...
+        self.reload       = 0               # ... or this many frames of loading are done
+        self.cranking     = False           # ... faster, because you clicked
 
         # Input. A press that comes slightly too early is remembered for a few frames
         self.attack_buffer  = 0
@@ -223,8 +237,13 @@ class Player:
             return main if hand > 0 else off
         return {**main, "stance": main["stance"] + off["stance"], **{k: max(main[k], off[k]) for k in ("length", "impact")}}
 
+    def _pair(self):
+        """What the two weapons do together, None with only one."""
+        off = self._off_weapon()
+        return pair(off) if off else None
+
     def _combo(self):
-        return DUAL["combo"] if self._off_weapon() else self._weapon()["combo"]
+        return (self._pair() or self._weapon())["combo"]
 
     def _block_stats(self):
         """Block data of the shield, otherwise of the weapon. None = cannot block."""
@@ -278,8 +297,9 @@ class Player:
         self.move_age    = 99
         self.facing_locked = False
 
-    def _begin(self, move, kind, step=0, power=0.0):
+    def _begin(self, move, kind, step=0, power=0.0, perfect=False):
         """Start a move: straight into the swing, or first its windup."""
+        self.perfect = perfect
         self.chained = self._follow_age() < self.FOLLOW + self.SETTLE       # straight out of another blow
         flowing = SIDE.get(move["anim"], 0) * self._side() < 0 and self._follow_age() < self.FOLLOW + 4
         start   = self._follow_angle() if flowing else move.get("arc", 0) / 2
@@ -293,8 +313,8 @@ class Player:
             self.step_in = self.SWAY_BACK           # leans back, then throws himself forward
         if self.windup:
             self.combo_keep = self.COMBO_KEEP
-            if self._is_finisher():
-                sound.play("inhale")
+            if "start" in move or self._is_finisher() and "series" not in move and not self.queue:
+                sound.play(move.get("start", "inhale"))
         else:
             self._swing()
 
@@ -302,7 +322,7 @@ class Player:
         self.move, self.kind = move, kind
         self.charging   = 1
         self.combo_step = 0
-        sound.play("inhale")
+        sound.play(move.get("start", "inhale"))
 
     def _swing(self):
         """The active part of a move, aimed at the mouse."""
@@ -333,9 +353,17 @@ class Player:
             self.fly_speed = self._step_length(m) * (1 - self.LUNGE_DRAG) / (1 - self.LUNGE_DRAG ** n)
             self.step_in   = 0.0
             self.dust      = 0.6
+            if m.get("back"):
+                self.fly_speed = -m["distance"] * (1 - self.LUNGE_DRAG) / (1 - self.LUNGE_DRAG ** n)
             if m["anim"] in STABS:
                 sound.play("thrust")
-        if m["anim"] == "shadow":
+        if "recoil" in m:
+            self.step_in = -m["recoil"] * (0.4 + 0.6 * self.power if self.kind == "draw" else 1)
+        if "shot" in m or "zone" in m:
+            self._fire(m)
+        if "sound" in m:
+            sound.play("bow_shot" if self.kind == "draw" and self.power < 0.7 else m["sound"])
+        elif m["anim"] == "shadow":
             sound.play("dodge")
         elif "backstab" in m:
             sound.play("thrust")
@@ -343,6 +371,68 @@ class Player:
             sound.play("swing_heavy")
         else:
             sound.play({"thrust": "thrust", "stab": "stab", "stabl": "stab", "poke": "stab"}.get(m["anim"], "swing"))
+
+    # ── Shooting and casting ──────────────────────────────────────────────────
+    def _fire(self, m):
+        """The arrow, spark or fire leaves, aimed at the mouse. The level moves it from here."""
+        damage, (impact, stance) = self._blow_damage(), self.hit_power()
+        heavy = self.kind in ("charged", "special", "lunge") or self.perfect
+        if "zone" in m:
+            spec = m["zone"]
+            x, y, radius = self._zone_spot(spec, self.power)
+            self.fired.append(Zone(x, y, spec, radius, m, damage, (impact, stance), heavy))
+            return
+        spec  = m["shot"]
+        aim   = math.degrees(math.atan2(self.aim_y, self.aim_x))
+        count = spec.get("count", 1)
+        far   = 38 if self._weapon().get("style") == "staff" else self.MUZZLE
+        part  = self.power if self.kind == "draw" else 1        # a bow that is hardly drawn does not carry far
+        spec  = {**spec, "speed": spec["speed"] * lerp(0.55, 1, part), "range": spec["range"] * lerp(0.4, 1, part)}
+        if spec.get("to_aim"):
+            spec["range"] = max(40, min(spec["range"], self.aim_dist - far))
+        x, y = self.x + self.aim_x * far, self.y + self.aim_y * far
+        if self.is_blocked(int(x // TILE), int(y // TILE)):     # his nose against a tree
+            x, y = self.x, self.y
+        for i in range(count):
+            angle = aim + (i - (count - 1) / 2) * spec.get("spread", 0) + random.uniform(-1, 1) * spec.get("sway", 0)
+            self.fired.append(Shot(x, y, angle, spec, m, damage, (impact, stance), heavy, self.perfect))
+        if self._weapon().get("reload"):
+            self.loaded, self.reload = False, 0
+
+    MUZZLE = 20             # a shot starts this far in front of him
+
+    def _zone_spot(self, spec, power):
+        """(x, y, radius) of the spot that he points at."""
+        far = min(spec["range"], self.aim_dist)
+        return self.x + self.aim_x * far, self.y + self.aim_y * far, lerp(spec["radius"], spec.get("grow", spec["radius"]), power)
+
+    def aiming_at(self):
+        """(x, y, radius, ready) of the ring on the ground while he is busy with a zone, or None."""
+        if not (self.move and "zone" in self.move and (self.charging or self.windup)):
+            return None
+        part = min(1.0, self.charging / self.move["charge"]) if self.charging else 0.0
+        return *self._zone_spot(self.move["zone"], part), part >= 1
+
+    def load(self):
+        """The next bolt is ready."""
+        if not self.loaded:
+            self.loaded, self.reload, self.cranking = True, 0, False
+            sound.play("crossbow_load")
+
+    def _update_reload(self):
+        full = self._weapon().get("reload")
+        if full and not self.loaded and not (self.swing_timer or self.windup or self.stunned or self.flinch_timer):
+            self.reload += self.CRANK if self.cranking else 1
+            if self.reload >= full:
+                self.load()
+
+    def light(self):
+        """What glows in his hands: (x, y, radius, colour), for the light of the forest."""
+        style = [w.get("style") for w in (self._weapon(), self._off_weapon()) if w]
+        big   = bool(self.move and (self.windup or self.charging) and ("zone" in self.move or "shot" in self.move))
+        if "staff" in style: return [(self.x + self.fx * 14, self.y - 26, 15 if big else 10, (30, 128, 112) if big else (18, 80, 70))]
+        if "wand" in style:  return [(self.x + self.fx * 18, self.y - 14, 12 if big else 7, (74, 54, 132))]
+        return []
 
     def _slip(self):
         """Choose whom to slip through, and where to come out: behind it, or beside it when a tree is in the way."""
@@ -420,13 +510,21 @@ class Player:
         """Next combo hit, or a lunge right after a dodge. True when something started."""
         if not self._ready():
             return False
+        weapon = self._weapon()
         if self.opener:                                 # the dodge was the run-up
             self.opener = 0
             self._stop_move()
-            self._begin(self._weapon()["lunge"], "lunge")
+            self._begin(weapon["lunge"], "lunge")
             return True
         if self.right_held and self._block_stats():     # behind your guard: no combo
-            self._begin({**GUARD_STAB, "anim": "poke"} if self._shield() else GUARD_STAB, "guard")
+            self._begin(weapon.get("guard") or ({**GUARD_STAB, "anim": "poke"} if self._shield() else GUARD_STAB), "guard")
+            return True
+        if weapon.get("reload") and not self.loaded:    # empty: this click pulls the string back
+            fresh, self.cranking = not self.cranking, True
+            soon = weapon["reload"] - self.reload < self.CRANK * 8
+            return fresh and not soon                   # the next one, or one that is hardly too early, is remembered
+        if "draw" in weapon:
+            self._begin_charge(weapon["draw"], "draw")
             return True
         combo = self._combo()
         step  = self.combo_step % len(combo) + 1
@@ -434,13 +532,15 @@ class Player:
         return True
 
     def _rush(self):
-        """What a right click does with light weapons and no shield: a list of moves, or None."""
+        """What a right click does without anything to block with: a list of moves, or None."""
         if self._off_weapon():
-            return DUAL["rush"]
+            return self._pair()["rush"]
         return None if self._shield() else self._weapon().get("rush")
 
     def _try_rush(self):
         """A dash with a stab at the end, or a whole series with two weapons."""
+        if self.charging and self.kind == "draw":       # somebody is too close: forget that arrow
+            self._stop_move()
         if not self._ready():
             return False
         self._stop_move()
@@ -456,7 +556,7 @@ class Player:
             return False
         fresh = (self.kind in ("combo", "rush") and not self.dodge_timer and not self.hit_ids
                  and (self.windup or (self.swing_timer and self.move_age <= self.TOGETHER)))
-        charging = self.charging and self.kind == "charged"
+        charging = self.charging and (self.kind == "charged" or self.kind == "draw" and self.charging <= self.TOGETHER)
         if self.flinch_timer or self.stun_timer or not (self._ready() or fresh or charging):
             return False
         slip = move["anim"] == "shadow"
@@ -466,7 +566,9 @@ class Player:
         self._stop_move()
         self.blocking = False
         if slip:
-            self.queue = [{**move["stab"], **DUAL["backstab"]} if self._off_weapon() else move["stab"]]
+            self.queue = [{**move["stab"], **self._pair()["backstab"]} if self._off_weapon() else move["stab"]]
+        base = {k: v for k, v in move.items() if k != "series"}
+        self.queue += [{**base, **changes} for changes in move.get("series", ())]
         if "charge" in move:
             self._begin_charge(move, "special")
         else:
@@ -474,19 +576,30 @@ class Player:
         return True
 
     def _update_charge(self):
-        """Hold to charge, let go to strike. Right button for a charged attack, left for a special."""
+        """Hold to charge, let go to strike. Right button for a charged attack, left for a bow or a special."""
         if not self.charging:
-            move = self._weapon().get("charged")
-            if move and self.right_held and not self.left_held and self._ready():
-                self._begin_charge(move, "charged")
+            weapon = self._weapon()
+            if self.right_held != self.left_held and self._ready():
+                kind = "charged" if self.right_held else "draw"
+                if kind in weapon:
+                    self._begin_charge(weapon[kind], kind)
             return
         full = self.move["charge"]
         held = self.right_held if self.kind == "charged" else self.left_held
         self.charging += 1
         if self.charging == full:
             sound.play("glint")
-        if (not held and self.charging >= self.CHARGE_MIN) or self.charging > full + self.CHARGE_WAIT:
-            self._begin(self.move, self.kind, power=min(1.0, self.charging / full))
+        wait = 99999 if self.kind == "draw" else self.CHARGE_WAIT          # an archer can wait for his moment
+        if (not held and self.charging >= self.CHARGE_MIN) or self.charging > full + wait:
+            sharp = "perfect" in self.move and full <= self.charging <= full + self.PERFECT
+            self._begin(self.move, self.kind, power=min(1.0, self.charging / full), perfect=sharp)
+
+    @property
+    def flashing(self):
+        """Fully charged. With a bow only for a moment: now!"""
+        if not self.charging or self.charging < self.move["charge"]:
+            return False
+        return "perfect" not in self.move or self.charging <= self.move["charge"] + self.PERFECT
 
     def _spend_dodge(self):
         """Use a dodge slot. False when there is none left."""
@@ -522,6 +635,8 @@ class Player:
         self.scale_x = 1.4; self.scale_y = 0.7
         self.dodge_burst_pending = True
         sound.play("dodge")
+        if self._weapon().get("reload"):
+            self.load()                                 # in one movement
         return True
 
     def gain_dodge(self):
@@ -589,7 +704,13 @@ class Player:
         return not any(self.is_blocked(int((x + ox) // TILE), int((y + oy) // TILE)) for ox in (-r, r) for oy in (-r, r))
 
     # ── Per-frame update ──────────────────────────────────────────────────────
+    @property
+    def striding(self):
+        """Shoots or casts while his legs just keep walking."""
+        return bool(self.move and "walk" in self.move and (self.windup or self.charging or self.swing_timer or self.recover))
+
     def _speed(self):
+        if self.striding:                  return PLAYER_SPEED * self.move["walk"]
         if self.windup and self.jumps:     return PLAYER_SPEED        # keeps his momentum
         if self.windup or self.charging:   return PLAYER_SPEED * 0.45
         if self.swing_timer:               return PLAYER_SPEED * self.move.get("move", 0.35)
@@ -680,6 +801,8 @@ class Player:
         elif not self.blocking:
             self.stance.update()
 
+        self._update_reload()
+
         # The current move
         self.move_age += 1
         if self.windup > 0:
@@ -690,7 +813,7 @@ class Player:
             flying = self.lunging
             self.swing_timer -= 1
             if flying and not self.lunging:         # comes down and slides on for a bit
-                self.step_in = 2.4
+                self.step_in = -2.4 if self.move.get("back") else 2.4
                 self.dust    = 1.0
             if self.swing_timer == self.swing_total // 2 and self.move["anim"] == "overhead":
                 self.slammed = True
@@ -807,9 +930,19 @@ class Player:
             damage *= 1.0 + max(0.0, 1.0 - self.hp / self.hp_max) * 0.8
         return damage
 
+    def _blow_damage(self):
+        """Damage of the current move."""
+        m      = self.move
+        damage = self._damage() * m["damage_mult"] * lerp(1.0, m.get("power", (1, 1))[0], self.power)
+        if self.perfect:
+            damage *= m["perfect"]["damage"]
+        if self._is_finisher() and self.has_item("combo_master"):
+            damage *= 1.5
+        return damage
+
     def sword_hits(self, targets):
         """Targets touched for the first time by this swing: (target, damage, direction x, y)."""
-        if self.swing_timer <= 0 or self.slipping:
+        if self.swing_timer <= 0 or self.slipping or "shot" in self.move or "zone" in self.move:
             return []
         m      = self.move
         length = reach(self._striking(), m)
@@ -819,9 +952,7 @@ class Player:
                 return []
             if prog > 0.6 and not self._turn:
                 self.hit_ids, self._turn = set(), 1
-        damage = self._damage() * m["damage_mult"] * lerp(1.0, m.get("power", (1, 1))[0], self.power)
-        if self._is_finisher() and self.has_item("combo_master"):
-            damage *= 1.5
+        damage = self._blow_damage()
 
         if m["anim"] == "spin":                 # every turn can hit again
             turn = int(prog * self.turns)
@@ -868,7 +999,10 @@ class Player:
         weapon = self._striking()
         m = self.move
         stance = weapon["stance"] * m.get("stance_mult", 1.0) * lerp(1.0, m.get("power", (1, 1))[1], self.power)
-        return weapon["impact"] + m.get("impact_bonus", 0), stance
+        impact = weapon["impact"] + m.get("impact_bonus", 0)
+        if self.kind == "draw":             # a full draw hits like a sword, on the flash like a hammer
+            impact += (self.power > 0.7) + (m["perfect"]["impact"] if self.perfect else 0)
+        return impact, stance
 
     # ── Drawing ───────────────────────────────────────────────────────────────
     def _pose(self):
@@ -876,7 +1010,8 @@ class Player:
         The angle is relative to where he faces. Pitch: 0 = level, 90 = straight up, 132 = over
         the head, below 0 = pointing down. exact: show it like this, otherwise glide towards it."""
         moving = math.hypot(self.move_dx, self.move_dy) > 0.1
-        two    = self._weapon().get("two_handed", False)
+        weapon = self._weapon()
+        two    = weapon.get("two_handed", False)
         fx, fy = self.fx, self.fy
         m      = self.move
         slash  = self._sheet() if m else None
@@ -908,6 +1043,10 @@ class Player:
         if state == "block":  return "block", 0, fx, fy, -80, 38, False
         if state == "windup":
             shake = math.sin(self.tick * 1.9) * 4 if self.charging and self.charging >= m["charge"] else 0
+            if anim in POINT and (anim != "poke" or "shot" in m):
+                part  = self._drawn()                # a bow opens as far as it is drawn
+                index = part * (COILS[anim] - 1) if anim in ("shoot", "loft", "hop") else min(COILS[anim] - 1, t / 3)
+                return anim, index, fx, fy, *POINT[anim][0], False
             if anim in ("overhead", "leap"): return "chop", min(1, t / 3), fx, fy, shake, 132, False
             if anim in COILS:                        # straight out of another blow he skips the first frame
                 index = min(COILS[anim] - 1, t / 3 + (self.chained and t > 0))
@@ -930,7 +1069,11 @@ class Player:
             if anim == "pounce":                     # flies stretched out, lands on his front foot
                 return anim, 4 if not self.lunging else 2 + min(1, prog * 5), fx, fy, 0, 0, True
             if anim in COILS:
-                return anim, COILS[anim] + min(2, prog * 7), fx, fy, 0, 0, True
+                point = (0, 0)
+                if anim in POINT and (anim != "poke" or "shot" in m):
+                    point = (lerp(a, b, min(1, prog * 5)) for a, b in zip(*POINT[anim]))
+                index = min(1, prog * 7) + (not self.lunging) if anim == "hop" else min(2, prog * (5 if anim == "aim" else 7))
+                return anim, COILS[anim] + index, fx, fy, *point, True
             if anim == "spin":                       # the whole body turns along
                 rel  = lerp(-self.SPIN_FROM, 60, prog)
                 turn = math.radians(head - rel)
@@ -943,11 +1086,17 @@ class Player:
                 return slash, graphics.slash_spot(rel, self._side()), fx, fy, rel, self._pitch(rel), True
             if anim in ("stab", "stabl", "poke"):            # out and straight back again
                 return anim, COILS[anim] + max(0, 2 - after / 2), fx, fy, 0, 0, True
+            if anim in POINT:
+                return anim, COILS[anim] + 2, fx, fy, *POINT[anim][1], False
             if anim in COILS:
                 return anim, COILS[anim] + 2, fx, fy, *(self._cross(1) if anim == "cross" else (0, 0)), True
             return ("chop", 4, fx, fy, 0, -8, True)
         # Carried at rest: a big weapon over the shoulder, a small one low at your side
-        rest = (5, 108) if two else (18, -38)
+        rest = weapon.get("rest") or ((5, 108) if two else (18, -38))
+        if weapon.get("reload") and state in ("settle", "walk", "idle"):
+            if not self.loaded:                      # bends down, hooks the string and pulls it up
+                return "load", min(3, self.reload / weapon["reload"] * 3.4), fx, fy, 0, -42, False
+            return "carry", 0, fx, fy, *rest, False
         if state == "settle":
             sheet = slash if self._side() else anim if anim in COILS else "chop"
             first = SLASH if self._side() else len(ANIMS[sheet]) - 2
@@ -963,13 +1112,23 @@ class Player:
         t = self._cross_time(prog)
         return lerp(-75, 88, t), lerp(62, -16, t)
 
+    def _drawn(self):
+        """How far the string of a bow is pulled back, 0..1."""
+        m = self.move
+        if not m or not (self.windup or self.charging):
+            return 0.0
+        part = min(1.0, self.charging / m["charge"]) if self.charging else 1 - (self.windup - 1) / max(1, m["windup"])
+        return ease_out(part)
+
     def _blade_angles(self, yaw, pitch, exact):
         """What each hand does with its weapon: side -> (angle, pitch, exact)."""
+        if self._weapon().get("style") == "bow":     # in his left hand
+            return {-1: (yaw, pitch, exact)}
         busy = self.move and self.anim_state in ("windup", "swing", "follow", "settle")
         hand = self.move.get("hand", 1) if busy and self._off_weapon() else 0 if not busy else 1
         if hand == 0:                                # both do the same, mirrored
             return {1: (yaw, pitch, exact), -1: (-yaw, pitch, exact)}
-        ready = (150, -10, False) if self.kind == "lunge" else (24, 12, False)      # the other one waits its turn
+        ready = (150, -10, False) if self.kind == "lunge" and self.jumps else (24, 12, False)      # the other one waits its turn
         return {hand: (yaw, pitch, exact), -hand: (-hand * ready[0], *ready[1:])}
 
     def _hand(self, side):
@@ -994,11 +1153,13 @@ class Player:
         off    = self._off_weapon()
         anim, spot, fx, fy, yaw, pitch, exact = self._pose()
         lift   = self._lift()
-        moving = self.anim_state in ("walk", "block") and math.hypot(self.move_dx, self.move_dy) > 0.1
+        moving = (self.anim_state in ("walk", "block") or self.striding) and math.hypot(self.move_dx, self.move_dy) > 0.1
+        style  = self._weapon().get("style")
+        both   = shield or off or style in ("bow", "crossbow")
         clock  = self.tick if self.alive else self.tick + 1 + self.anim_tick        # he still falls when time is up
         self.body.wear(self.save.get("armor"))
         self.body.update(clock, self.x, self.y, lift, anim, spot, fx, fy, exact, moving, self.sprinting,
-                         held=(1, -1) if shield or off else (1,))
+                         held=(1, -1) if both else (1,))
 
         glow = None
         if self.alive and self.hit_flash_timer > 0 and (self.hit_flash_timer // 2) % 2 == 0:
@@ -1008,13 +1169,14 @@ class Player:
 
         graphics.draw_shadow(surface, sx, sy, 17 if lift < 20 else 13, self.body.shadow, lift)
 
-        full   = bool(self.charging and self.charging >= self.move["charge"])
+        full   = self.flashing
         parts  = []                                  # (depth, draw): behind or in front of the body
         size   = (self.scale_x, self.scale_y)
         tip    = None
         fist   = "steel" if (self.save.get("armor") or {}).get("body") == "plate_armor" else "skin"
         angles = self._blade_angles(yaw, pitch, exact) if yaw is not None else {}
-        for side, weapon, key in ((-1, off, self.save.get("off_hand")), (1, self._weapon(), self.save.get("main_hand", "sword"))):
+        main   = -1 if style == "bow" else 1
+        for side, weapon, key in ((-main, off, self.save.get("off_hand")), (main, self._weapon(), self.save.get("main_hand", "sword"))):
             if not weapon or side not in angles:
                 continue
             yaw, pitch, exact = angles[side]
@@ -1027,6 +1189,10 @@ class Player:
             hx, hy, depth = self._hand(side)
             grip   = (sx + hx, sy + hy - lift)
             tip    = graphics.blade_tip(grip, yaw, pitch, weapon["length"], blade[2])
+            if weapon.get("style"):
+                depth, draw, tip = self._ranged_parts(surface, weapon, key, yaw, pitch, grip, tip, depth, fist, full, (sx, sy - lift))
+                parts.append((depth, draw))
+                continue
             depth += math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
             gold   = full or self.ambush and bool(self.windup or self.swing_timer)
             parts.append((depth, partial(graphics.draw_held, surface, key, grip, tip, fist, golden=gold, shine=self._shine(side))))
@@ -1056,15 +1222,40 @@ class Player:
 
         if self.alive and (self.swing_timer or self._follow_age() < self.TRAIL):
             self._draw_trail(surface, sx, sy)
-        elif full:
+        elif full and tip:
             graphics.draw_glint(surface, *tip, 0.4 + 0.15 * math.sin(self.tick * 0.5))
         if self.stunned:
             graphics.draw_stars(surface, sx, sy - 40, 15)
+
+    def _ranged_parts(self, surface, weapon, key, yaw, pitch, grip, tip, depth, fist, gold, spot):
+        """How to show a bow, crossbow, wand or staff: (depth, draw function, where it flashes)."""
+        style = weapon["style"]
+        lean  = math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) * 5
+        busy  = self.windup or self.charging
+        if style == "bow":
+            string = None
+            if busy and self.move["anim"] in ("shoot", "loft", "hop"):
+                x, y, _ = self._hand(1)
+                string  = (spot[0] + x, spot[1] + y)
+            tip = graphics.blade_tip(grip, math.degrees(math.atan2(self.fy, self.fx)), 0, 14)
+            return depth + 2, partial(graphics.draw_bow, surface, grip, (self.fx, self.fy), yaw, pitch, weapon["length"], string, fist, gold), tip
+        if style == "crossbow":
+            wound = 1.0 if self.loaded else min(1.0, max(0.0, self.reload / weapon["reload"] - 0.45) * 3)
+            return depth + lean + 2, partial(graphics.draw_crossbow, surface, grip, tip, yaw, wound, self.loaded, fist), tip
+        glow = 0.0
+        if busy and ("shot" in self.move or "zone" in self.move or "wave" in self.move):
+            glow = self._drawn()
+        elif self.swing_timer:
+            glow = self.swing_timer / self.swing_total
+        draw = graphics.draw_staff if style == "staff" else graphics.draw_wand
+        return depth + lean, partial(draw, surface, grip, tip, WITCH if style == "staff" else ARCANE, glow, self.tick, fist), tip
 
     TRAIL = 5               # frames the streak of a swing takes to fade
 
     def _draw_trail(self, surface, sx, sy):
         m      = self.move
+        if "shot" in m or "zone" in m or m["anim"] in POINT:
+            return
         length = reach(self._striking(), m)
         heavy  = self._is_finisher() or self._weapon()["impact"] >= 3
         fh     = math.degrees(math.atan2(self.fy, self.fx))
@@ -1079,7 +1270,7 @@ class Player:
             if m["anim"] == "spin":
                 graphics.draw_slash(surface, sx, sy, start, head, length, fade, heavy=heavy)
             else:
-                graphics.draw_ribbon(surface, self._blade_path(sx, sy, start - fh, head - fh), fade, heavy)
+                graphics.draw_ribbon(surface, self._blade_path(sx, sy, start - fh, head - fh), fade, heavy, WITCH if m.get("fire") else None)
         elif m["anim"] == "cross":
             for side in (-1, 1):
                 graphics.draw_ribbon(surface, self._cross_path(sx, sy, side, prog), fade, True)
@@ -1139,11 +1330,14 @@ class Player:
             color = (255, 226, 110) if part > 0.35 else (255, 120, 60)
             pygame.draw.rect(surface, (14, 12, 24), (sx - 22, sy + 8, 44, 6))
             pygame.draw.rect(surface, color, (sx - 20, sy + 10, int(40 * part), 2))
-        if self.charging:
-            part = min(1.0, self.charging / self.move["charge"])
+        loading = self._weapon().get("reload") and not self.loaded
+        if self.charging or loading:
+            part = min(1.0, self.charging / self.move["charge"]) if self.charging else self.reload / self._weapon()["reload"]
             pygame.draw.rect(surface, (14, 12, 24), (sx - 22, sy + 15, 44, 6))
             pygame.draw.rect(surface, (255, 246, 190) if part >= 1 else (232, 160, 70),
                              (sx - 20, sy + 17, int(40 * part), 2))
+            if self.charging and "perfect" in self.move and part >= 1 and not self.flashing:       # too late for a perfect shot
+                pygame.draw.rect(surface, (232, 160, 70), (sx - 20, sy + 17, 40, 2))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1151,6 +1345,8 @@ class Player:
 # ══════════════════════════════════════════════════════════════════════════════
 
 class Enemy:
+    marked = 0              # frames that the mark of a spellblade still glows on it
+    stuck  = ()             # arrows in its body, see shots.py
     _uid = 0
 
     @classmethod
@@ -1768,6 +1964,9 @@ class Enemy:
 # ══════════════════════════════════════════════════════════════════════════════
 
 class Boss:
+    marked = 0
+    stuck  = ()
+
     def __init__(self, x, y, damage_mult=1.0, boss_type="forest_warrior"):
         self.x = float(x); self.y = float(y)
         self.type        = "boss"
