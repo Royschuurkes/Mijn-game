@@ -27,7 +27,7 @@ STAMINA_REGEN_PCT    = 0.8
 STAMINA_DELAY        = 70
 STAMINA_SHIELD       = 12.0
 STAMINA_SHIELD_ARROW = 8.0
-BLOCK_DAMAGE_THROUGH = 0.50
+PARRY_STAMINA        = 24      # stamina you get back for a parry
 GUARD_BREAK_TIMER    = 50
 
 # ── Combat ────────────────────────────────────────────────────────────────────
@@ -39,7 +39,6 @@ ENEMY_SPEED        = 1.4
 ARROW_SPEED        = 10
 
 FLINCH_PLAYER    = 18
-FLINCH_ENEMY     = 50
 FLINCH_CD_PLAYER = 60
 KNOCKBACK        = 10.0
 

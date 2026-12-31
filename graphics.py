@@ -111,13 +111,13 @@ def draw_shadow(surface, sx, sy, r):
     surface.blit(s, (sx - r, sy + FEET - r // 2))
 
 
-def draw_sword(surface, start, end, golden=False, heavy=False, lift=7):
+def draw_sword(surface, start, end, golden=False, heavy=False, lift=7, shortest=44):
     """Pixel sword from hand to tip; its length follows the real reach. heavy = broad blade."""
     wide = 1.4 if heavy else 0
     dx, dy = end[0] - start[0], end[1] - start[1]
     length = math.hypot(dx, dy) or 1
     dx /= length; dy /= length
-    length = max(length, 44) / SCALE
+    length = max(length, shortest) / SCALE
     r = int(length) + 6
     s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
 
@@ -148,6 +148,95 @@ def draw_shield(surface, x, y, color, rim):
     pygame.draw.circle(s, (150, 164, 186), (9, 9), 2)       # iron boss
     s.set_at((8, 8), (228, 238, 248))
     surface.blit(pygame.transform.scale(s, (36, 36)), (x - 18, y - 26))
+
+
+def draw_hammer(surface, start, end, golden=False, lift=7):
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length = math.hypot(dx, dy) or 1
+    dx /= length; dy /= length
+    length = max(length, 50) / SCALE
+    r = int(length) + 10
+    s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+    def at(along, side=0): return (round(r + dx * along - dy * side), round(r + dy * along + dx * side))
+    def block(a, b, half, color): pygame.draw.polygon(s, color, [at(a, half), at(b, half), at(b, -half), at(a, -half)])
+    pygame.draw.line(s, OUTLINE, at(4), at(length - 6), 5)
+    pygame.draw.line(s, (128, 88, 54), at(5), at(length - 6), 2)
+    block(length - 11, length + 2, 9, OUTLINE)
+    block(length - 10, length + 1, 8, (204, 156, 70) if golden else (96, 104, 124))
+    block(length - 8, length - 1, 8, (255, 236, 150) if golden else (142, 152, 172))
+    pygame.draw.line(s, (255, 250, 214) if golden else (196, 206, 220), at(length - 1, 7), at(length - 1, -7))
+    pygame.draw.line(s, (206, 160, 78), at(length - 5, 8), at(length - 5, -8))
+    surface.blit(pygame.transform.scale(s, (r * 2 * SCALE, r * 2 * SCALE)),
+                 (start[0] - r * SCALE, start[1] - r * SCALE - lift))
+
+
+def draw_weapon(surface, key, start, end, golden=False):
+    if key == "hammer":
+        draw_hammer(surface, start, end, golden)
+    else:
+        draw_sword(surface, start, end, golden, heavy=key == "axe", shortest=34 if key == "dagger" else 44)
+
+
+def draw_slash(surface, sx, sy, start, now, reach, strength, heavy=False):
+    """Crescent behind a swinging blade, from angle start to now (degrees)."""
+    n = int(reach / SCALE) + 4
+    s = pygame.Surface((n * 2, n * 2), pygame.SRCALPHA)
+    span  = now - start
+    start = now - max(-130, min(130, span))         # the tail stays a tail, even on a full spin
+    wide  = 13 if heavy else 8
+    for shrink, color, alpha in ((1.0, (104, 128, 176), 110), (0.6, (182, 206, 236), 170), (0.25, (248, 252, 255), 235)):
+        outer, inner = [], []
+        for i in range(15):
+            t = i / 14
+            a = math.radians(start + (now - start) * t)
+            c, d = math.cos(a), math.sin(a)
+            outer.append((n + c * reach / SCALE, n + d * reach / SCALE))
+            r = reach / SCALE - wide * shrink * t ** 1.4
+            inner.append((n + c * r, n + d * r))
+        pygame.draw.polygon(s, (*color, int(alpha * strength)), outer + inner[::-1])
+    surface.blit(pygame.transform.scale(s, (n * 2 * SCALE, n * 2 * SCALE)), (sx - n * SCALE, sy - n * SCALE - 7))
+
+
+def draw_glint(surface, x, y, size):
+    """Four-pointed flash. In this game it always means: now."""
+    n = int(13 * size)
+    x, y = int(x) // 2 * 2, int(y) // 2 * 2
+    for i in range(0, n, 2):
+        w = 4 if i < n * 0.35 else 2
+        c = (255, 255, 240) if i < n * 0.6 else (255, 214, 120)
+        for dx, dy in ((i, 0), (-i, 0), (0, i), (0, -i)):
+            surface.fill(c, (x + dx * (1 if dy == 0 else 0) - w // 2, y + dy - w // 2, w, w))
+
+
+def draw_stars(surface, x, y, r):
+    """Circling stars above a stunned target."""
+    t = pygame.time.get_ticks() * 0.0055
+    for i in range(3):
+        a = t + i * math.tau / 3
+        px, py = int(x + math.cos(a) * r) // 2 * 2, int(y + math.sin(a) * r * 0.4) // 2 * 2
+        surface.fill((255, 226, 110), (px - 1, py - 3, 2, 6))
+        surface.fill((255, 226, 110), (px - 3, py - 1, 6, 2))
+
+
+class Burst:
+    """Short ring and flash at an important moment: a parry or a broken stance."""
+    def __init__(self, x, y, size, color):
+        self.x, self.y, self.size, self.color = x, y, size, color
+        self.tick = 0
+
+    def draw(self, surface, cam_x, cam_y):
+        t = self.tick / 16
+        self.tick += 1
+        n = int(self.size / SCALE) + 3
+        s = pygame.Surface((n * 2, n * 2), pygame.SRCALPHA)
+        r = int(n * (1 - (1 - t) ** 3)) - 2
+        if r > 2:
+            pygame.draw.circle(s, (*self.color, int(230 * (1 - t))), (n, n), r, max(1, int(5 * (1 - t))))
+        x, y = self.x - cam_x, self.y - cam_y - 8
+        surface.blit(pygame.transform.scale(s, (n * 2 * SCALE, n * 2 * SCALE)), (x - n * SCALE, y - n * SCALE))
+        if t < 0.6:
+            draw_glint(surface, x, y, (1 - t) * self.size / 34)
+        return self.tick < 16
 
 
 def draw_arrow(surface, sx, sy, dx, dy):
@@ -184,7 +273,7 @@ def draw_danger_lane(surface, sx, sy, dx, dy, length, half, prog, locked):
     """Path of a charge. It fills up during the windup; arrows appear once the direction is fixed."""
     n = int((length + half) / SCALE) + 2
     s = pygame.Surface((n * 2, n * 2), pygame.SRCALPHA)
-    c = _danger_color(prog)
+    c = (255, int(214 - 50 * prog), 80)                     # gold, not red: a charge can be parried
     def at(along, side): return (n + (dx * along - dy * side) / SCALE, n + (dy * along + dx * side) / SCALE)
     def quad(a, b): return [at(a, half), at(b, half), at(b, -half), at(a, -half)]
     pygame.draw.polygon(s, (*c, 26 + int(30 * prog)), quad(0, length))

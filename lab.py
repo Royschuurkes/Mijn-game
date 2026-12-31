@@ -1,0 +1,118 @@
+# lab.py - Combat lab: one clearing to practise and tune fights.  Start: python main.py --lab
+# Change a number in weapons.py, enemy_defs.py, boss_defs.py or stance.py, restart, feel the difference.
+import math, random, pygame
+from constants import *
+from entities import Enemy, Boss
+from forest import ForestScene
+from map_gen import generate_forest
+from weapons import WEAPONS
+
+SPAWN_KEYS = {pygame.K_1: "wolf", pygame.K_2: "ranged", pygame.K_3: "melee",
+              pygame.K_4: "iron_warden", pygame.K_5: "boss"}
+
+HELP = [
+    "1 wolf  2 archer  3 swordsman",
+    "4 Iron Warden  5 bear  6 clear",
+    "7 weapon  8 shield  Tab gear",
+    "9 slow motion  0 endless health",
+    "H hide this",
+    "",
+    "Left click      combo",
+    "Hold left       heavy attack",
+    "Right click     block, or parry",
+    "                on the flash",
+    "Space dodge     Shift sprint",
+]
+
+
+class CombatLab(ForestScene):
+    def __init__(self, screen, clock, save):
+        self.slow, self.endless, self.show_help = False, False, True
+        self.falls = 0
+        self.info  = ""
+        super().__init__(screen, clock, save)
+        self.room_intro_timer = 0
+
+    def _generate_floor(self, first=True):
+        self.dream_touched = False
+        self.start_pos = self.current_pos = (0, 0)
+        room = {"type": "combat", "size": "medium", "cleared": True, "visited": True, "neighbors": {},
+                "doors": set(), "enemy_config": [], "damage_mult": 1.0, "chest": None,
+                "map_data": generate_forest(set(), clear_center=True)}
+        self.floor_graph = {(0, 0): room}
+        self._load_room((0, 0), first=first)
+
+    def _spawn(self, kind):
+        sp = self.player
+        for _ in range(200):
+            a, d = random.uniform(0, math.tau), random.randint(190, 300)
+            x, y = sp.x + math.cos(a) * d, sp.y + math.sin(a) * d
+            tx, ty = int(x // TILE), int(y // TILE)
+            if not any(self.is_blocked(tx + i, ty + j) for i in (-1, 0, 1) for j in (-1, 0, 1)):
+                break
+        else:
+            x, y = self.map_w * TILE / 2, self.map_h * TILE / 2
+        if kind == "boss":
+            self.boss = Boss(x, y)
+        else:
+            e = Enemy(x, y, kind)
+            e.aggro, e.sleeping = True, False
+            e.attack_cooldown   = random.randint(30, 70)
+            self.enemies.append(e)
+
+    def _next_weapon(self):
+        keys = list(WEAPONS)
+        now  = self.save.get("main_hand", "sword")
+        self.save["main_hand"] = keys[(keys.index(now) + 1) % len(keys)] if now in keys else keys[0]
+        self.player._stop_swing()
+
+    def _handle_events(self, events):
+        rest = []
+        for e in events:
+            if e.type != pygame.KEYDOWN or self.equip_menu_active:
+                rest.append(e)
+            elif e.key in SPAWN_KEYS:    self._spawn(SPAWN_KEYS[e.key])
+            elif e.key == pygame.K_6:    self.enemies, self.boss, self.arrows = [], None, []
+            elif e.key == pygame.K_7:    self._next_weapon()
+            elif e.key == pygame.K_8:
+                self.save["off_hand"] = None if self.save.get("off_hand") else "wooden_shield"
+            elif e.key == pygame.K_9:    self.slow = not self.slow
+            elif e.key == pygame.K_0:    self.endless = not self.endless
+            elif e.key == pygame.K_h:    self.show_help = not self.show_help
+            else:
+                rest.append(e)
+        return super()._handle_events(rest)
+
+    def _land_hit(self, target, damage, nx, ny, data):
+        hp, stance = target.hp, target.stance.value
+        super()._land_hit(target, damage, nx, ny, data)
+        self.info = f"{hp - target.hp:.0f} damage   stance -{stance - target.stance.value:.0f}   {target.last_reaction}"
+
+    def _update(self, events):
+        if self.slow:
+            self.clock.tick(FPS // 3)
+        super()._update(events)
+        sp = self.player
+        if self.endless:
+            sp.hp = sp.hp_max
+        elif not sp.alive:                  # get back up instead of the death screen
+            self.falls += 1
+            sp.hp      = sp.hp_max
+            sp.stamina = sp.stamina_max
+            sp.flinch_cooldown = 120
+            self.flash.start(200)
+
+    def _draw_hud(self):
+        super()._draw_hud()
+        weapon = WEAPONS[self.save.get("main_hand", "sword")]["name"]
+        shield = "" if not self.player._has_shield() else " + shield"
+        lines  = [weapon + shield, f"Falls: {self.falls}", self.info]
+        lines += [name for name, on in (("SLOW MOTION", self.slow), ("ENDLESS HEALTH", self.endless)) if on]
+        for i, text in enumerate(lines):
+            self.screen.blit(self.font_s.render(text, True, (232, 214, 170)), (10, 94 + i * 17))
+        if self.show_help:
+            box = pygame.Surface((300, len(HELP) * 17 + 12), pygame.SRCALPHA)
+            box.fill((14, 18, 26, 150))
+            for i, text in enumerate(HELP):
+                box.blit(self.font_s.render(text, True, (206, 212, 220)), (8, 6 + i * 17))
+            self.screen.blit(box, (SCREEN_W - box.get_width() - 10, 30))

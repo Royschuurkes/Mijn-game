@@ -101,7 +101,8 @@ Movement:
 - WASD movement
 - The player always faces the mouse cursor
 - Spacebar = dodge (with i-frames)
-- Spacebar HOLD = sprint
+- Shift HOLD = sprint
+- Hold left mouse button = charge a heavy attack, let go to strike
 
 Combat:
 - Left mouse button = Normal attack
@@ -344,14 +345,34 @@ Remaining Phase 4 work:
 - Accessory slot (apply Edric's Chain effect)
 - Gold in abandoned campsites
 
-WHERE WE LEFT OFF (30 December 2026, branch nieuwe-art)
+WHERE WE LEFT OFF (31 December 2026, branch nieuwe-art)
 
-Done: wardrobe, player, armor system, all of it built into the game, all enemies and the bear.
-Next, one step at a time; stop after each step so Roy can look at it:
-1. Edric and Corvin: sprites in the hub and in the cage in the forest
-2. Maps: finish the forest (fountain, chests, campfires, cage, portal), then the hub
-3. Together with Roy: more "oomph" in the combat. Known starting point: swordsmen and the
-   Warden deal damage on the first frame of their swing, so you cannot see the hit coming
+Done: all art for player and enemies, armor system, and the first version of the combat proof.
+Roy still has to play it: python main.py --lab  (tune until it feels good, then go on).
+
+Order agreed with Roy; one step at a time, stop after each step:
+1. Combat proof  <- HERE, waiting for Roy's feedback
+2. Weapons: start with a branch, then dagger, sword, hammer, each with its own rhythm
+3. Memories: exp becomes "recollected memory"; stats Vitality, Stamina, Strength, Magica; level at
+   the fort; the Echo (a shade of yourself with your gear, holding the Memories you lost); balance
+   from one deadly wolf to mowing down seven. Gold stays for gear
+4. Face of the game: colour = memory (forgotten places are pale, colour returns; the red scarf always
+   has colour), opening, in-engine bear intro (black bars, trees shaking, eyes, name card)
+5. Skills and spells: each comes with a memory fragment; spells rare and weighty (Q key)
+6. Edric, Corvin and the maps (forest, then hub), then level 2
+
+Combat rules (stance.py explains the numbers):
+- Impact of the weapon against poise of the enemy: nothing / hitch / stagger / launch
+- Stance: a meter worn down by blows and parries. Empty = broken: helpless, extra damage,
+  most of all from a heavy attack
+- Wolf stays stuck in your combo, but tears loose to leap. During the leap: only damage
+- Iron Warden: dagger only damage, sword breaks him slowly, hammer quickly
+- Bear: swipes and charge can be parried (it reels), slam and jump must be dodged
+- A flash means: a parry works now, about 20 frames before the blow (GLINT_LEAD in entities.py)
+- Gold ground marking = can be parried, red = get out
+- At most two enemies attack at the same time (MAX_ATTACKERS in base_level.py)
+- Clicks and dodges that come slightly early, or during a freeze frame, are remembered
+- Shields decide how much a block stops (block_reduction in weapons.py)
 
 Open choices for Roy: the sword in the bear's back (does it fit the story?), and whether iron
 chests (8% per combat room) are common enough now that they are the main source of armor.
@@ -374,12 +395,12 @@ Parry system:
 - Pressing RMB starts a parry window (12 frames for shield)
 - Hit within window = parry: no stamina cost, enemy staggered, visual feedback
 - Hit outside window = normal block
-- Boss attacks are not parryable (blockable only)
+- Bear swipes and charge are parryable, slam and jump are not
 - Arrows are not parryable (blockable only, fixed hoek bug that made them unblockable)
 - Wolf mid-attack is interrupted on parry (state reset to recovery)
 
 Weapon & equipment system:
-- Data-driven weapon definitions in weapons.py (sword, dagger, axe)
+- Data-driven weapon definitions in weapons.py (sword, dagger, axe, hammer)
 - Each weapon has unique combo pattern with per-step tuning (arc, damage, timing, animation)
 - Per-weapon squash & stretch: swing_squash and hit_squash tuples per combo step
 - Separate main_hand (weapon) and off_hand (shield) equipment slots
@@ -403,10 +424,9 @@ Boss fight — The Forest Warrior:
   - Charge: danger zone stripe + arrow indicator during windup
   - Stamp: growing warning circle on ground showing AoE radius
   - Jump: boss leaps up, shadow grows at landing spot, high AoE damage, boss stunned after landing
-- Boss is unstoppable: zero flinch, zero knockback from player attacks (visual feedback only)
+- Boss does not flinch from blows; only a parry or a broken stance stops it
 - Attack rhythm tuned: melee = quick jab (short punish), charge/stamp/jump = heavy attacks (longer punish)
 - HP: 700, no phase 2 (intentional — bosses with phase 2 come in later levels)
-- Block lets 50% damage through (BLOCK_DAMAGE_THROUGH = 0.50)
 
 Enemy behavior:
 - Wolves sleep in packs until player approaches (flat sprite + "z z z")

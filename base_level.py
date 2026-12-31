@@ -8,8 +8,11 @@ from level_manager import LevelManager, generate_floor_graph, OPPOSITE
 from items import ITEMS, RARITY_COLOR, RARITY_NAME, pick_items
 from armor import ARMOR, ARMOR_COLOR, armor_mod, chest_pool, owns_armor
 from equip_menu import EquipMenu
+from weapons import combo_step_data, combo_length, is_finisher, is_heavy
 import graphics
 import sound
+
+MAX_ATTACKERS = 2       # enemies that may attack at the same moment, the rest circles around
 
 
 def pulse_color(base, highlight, t, speed=0.08):
@@ -34,6 +37,7 @@ class BaseLevel(EquipMenu):
         self.cam_zoom        = 1.0
         self.cam_zoom_target = 1.0
         self.dream_touched   = False
+        self.late_events     = []       # clicks and keys pressed during a freeze frame
         self._generate_floor(first=True)
 
     # ═════════════════════════════════════════════════════════════════════════
@@ -121,6 +125,7 @@ class BaseLevel(EquipMenu):
         self.particles          = ParticleSystem()
         self.damage_numbers     = DamageNumberSystem()
         self.flash              = HitFlash()
+        self.bursts             = []
         self.dodge_trail_timer  = 0
         self.transition_timer   = 0
         self._pending_room      = None
@@ -261,12 +266,15 @@ class BaseLevel(EquipMenu):
             if result:
                 return result
 
-            if self.freeze.update():
+            if self.freeze.update():        # the world stands still, but keep what you press
+                self.late_events += [e for e in events
+                                     if e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN)]
                 self._draw()
                 pygame.display.flip()
                 continue
 
-            self._update(events)
+            self._update(self.late_events + events)
+            self.late_events = []
             self._draw()
             pygame.display.flip()
             self.tick += 1
@@ -689,6 +697,7 @@ class BaseLevel(EquipMenu):
         self._update_enemies(block)
         self._update_arrows(block)
         self._update_boss(block)
+        self._push_apart()
         self.corpses = [c for c in self.corpses if c.update(self.is_blocked)]
         self._check_room_clear()
         self._check_door_transition()
@@ -722,77 +731,74 @@ class BaseLevel(EquipMenu):
     def _update_sword_hits(self):
         sp      = self.player
         sp.god_mode = self.god_mode
-        targets = self.enemies + ([self.boss] if self.boss else [])
-        dmg_mult = 20 if self.god_mode else 1
+        targets = list(self.enemies)
+        if self.boss and self.boss.state != "jump_air":     # out of reach while it is in the air
+            targets.append(self.boss)
 
-        # Charge hit detection
-        if sp.charge_timer > 0:
-            for target, damage, kb_nx, kb_ny in sp.charge_hits(targets):
-                fire = sp.has_item("fire_damage") or sp.has_active_effect("fire_potion")
-                dead = target.take_damage_swing(damage * dmg_mult, kb_nx, kb_ny)
-                if fire and not getattr(target, 'burning_timer', 0) > 0:
-                    target.burning_timer = 360
-                    target.burning_tick  = 120
-                angle = math.degrees(math.atan2(kb_ny, kb_nx))
-                self.particles.sword_sparks(target.x, target.y, angle)
-                self.particles.blood_splatter(target.x, target.y, angle)
-                self.damage_numbers.add(target.x, target.y - 20, damage)
-                self.freeze.start(3)
-                self.shake.start(6, 10)
-                self._camera_punch(1.05)
-                sound.play("sword_hit")
-                if dead:
-                    self._award_exp(target)
-                    self._on_enemy_death(target)
-                    if target is self.boss:
-                        self.boss = None
+        if sp.charge_timer > 0:             # dash attack
+            for hit in sp.charge_hits(targets):
+                self._land_hit(*hit, {"hitstop": 3, "shake_strength": 6, "shake_duration": 10})
             return
-
-        # Normal swing hit detection
+        if sp.combo_timer <= 0:
+            return
+        data = combo_step_data(sp._weapon(), sp.combo_step)
         hits = sp.sword_hits(targets)
-
-        from weapons import combo_step_data as _csd
-        cur_swing = _csd(sp._weapon(), max(1, sp.combo_step))["swing_frames"] if sp.combo_step > 0 else 10
-        if not hits and sp.combo_timer > 0 and sp.combo_timer == cur_swing - 1:
+        if not hits and sp.combo_timer == data["swing_frames"] - 1:
             sound.play("sword_miss")
+        for hit in hits:
+            self._land_hit(*hit, data)
 
-        from weapons import is_finisher as _is_fin, combo_step_data as _csd2
-        step_data = _csd2(sp._weapon(), max(1, sp.combo_step))
-        hs = step_data.get("hitstop", 2)
-        ss = step_data.get("shake_strength", 4)
-        sd = step_data.get("shake_duration", 8)
-        h_sq = step_data.get("hit_squash")
-
-        for target, damage, kb_nx, kb_ny in hits:
-            fire = sp.has_item("fire_damage") or sp.has_active_effect("fire_potion")
-            dead = target.take_damage_swing(damage * dmg_mult, kb_nx, kb_ny, hitstop=hs, hit_squash=h_sq)
-            if fire and not getattr(target, 'burning_timer', 0) > 0:
+    def _land_hit(self, target, damage, nx, ny, data):
+        """One blow lands on one target: damage, reaction, and everything you see and hear."""
+        sp      = self.player
+        weapon  = sp._weapon()
+        swing   = sp.combo_timer > 0
+        heavy   = swing and is_heavy(weapon, sp.combo_step)
+        crit    = target.broken
+        damage *= target.damage_factor(heavy)
+        impact, stance = sp.hit_power()
+        hitstop = data.get("hitstop", 2)
+        dead    = target.take_damage_swing(damage * (20 if self.god_mode else 1), nx, ny, hitstop=hitstop,
+                                           hit_squash=data.get("hit_squash"), impact=impact, stance=stance)
+        if sp.has_item("fire_damage") or sp.has_active_effect("fire_potion"):
+            if not target.burning_timer > 0:
                 target.burning_timer = 360
                 target.burning_tick  = 120
-            angle = math.degrees(math.atan2(kb_ny, kb_nx))
-            self.particles.sword_sparks(target.x, target.y, angle)
+
+        angle    = math.degrees(math.atan2(ny, nx))
+        reaction = target.last_reaction
+        clank    = reaction == "none" and getattr(target, "edef", {}).get("armored")
+        self.particles.sword_sparks(target.x, target.y, angle)
+        if clank:                           # it bounces off the armor
+            self.particles.sword_sparks(target.x, target.y, angle + 180)
+            sound.play("armor_clank")
+        else:
             self.particles.blood_splatter(target.x, target.y, angle)
-            self.damage_numbers.add(target.x, target.y - 20, damage)
-
-            hit_is_finisher = (_is_fin(sp._weapon(), sp.combo_step) and not sp.is_dash_strike)
-            is_boss_target  = target.type == "boss"
-
-            if is_boss_target:
-                self.freeze.start(max(hs, 6))
-                self.shake.start(max(ss, 7), sd)
-                self._camera_punch(1.05)
-            else:
-                self.freeze.start(hs)
-                self.shake.start(ss, sd)
-            if hit_is_finisher:
-                self._camera_punch(1.07)
-
             sound.play("sword_hit")
-            if dead:
-                self._award_exp(target)
-                self._on_enemy_death(target)
-                if target is self.boss:
-                    self.boss = None
+        self.damage_numbers.add(target.x, target.y - 20, f"{int(damage)}!" if crit else damage,
+                                color_override=crit, override_color=(255, 160, 60))
+
+        is_boss = target is self.boss
+        self.freeze.start(max(hitstop, 5) if is_boss else hitstop)
+        self.shake.start(data.get("shake_strength", 4), data.get("shake_duration", 8))
+        if is_boss or (swing and is_finisher(weapon, sp.combo_step)):
+            self._camera_punch(1.06)
+        if crit and heavy:
+            self.bursts.append(graphics.Burst(target.x, target.y, 90, (255, 190, 90)))
+        if reaction == "break" and not dead:
+            self._stance_broken(target)
+        if dead:
+            self._award_exp(target)
+            self._on_enemy_death(target)
+            if is_boss:
+                self.boss = None
+
+    def _stance_broken(self, target):
+        self.bursts.append(graphics.Burst(target.x, target.y, 120, (255, 226, 110)))
+        self.freeze.start(10)
+        self.shake.start(8, 14)
+        self._camera_punch(1.08)
+        sound.play("stance_break")
 
     def _update_enemies(self, block):
         sp   = self.player
@@ -815,6 +821,7 @@ class BaseLevel(EquipMenu):
                     e.sleeping = False
         for e in self.enemies:
             e.apply_separation(self.enemies)
+            e.may_attack = e.attacking or sum(o.attacking for o in self.enemies) < MAX_ATTACKERS
             result = e.update(sp.x, sp.y, self.is_blocked, fh,
                               block, sp.flinch_cooldown)
             if result is None:
@@ -823,7 +830,7 @@ class BaseLevel(EquipMenu):
             if attack_type == "melee":
                 _, ax, ay, dmg = result
                 dist = math.hypot(sp.x - e.x, sp.y - e.y)
-                if dist < e.radius + 28:
+                if dist < e.edef.get("hit_range", e.radius + 28):
                     self._enemy_hits_player(e, ax, ay, dmg, block, is_arrow=False)
             elif attack_type == "arrow":
                 _, ax, ay, adx, ady, admg = result
@@ -834,6 +841,24 @@ class BaseLevel(EquipMenu):
             if e in self.enemies:
                 self._award_exp(e)
                 self._on_enemy_death(e)
+
+    def _push_apart(self):
+        """Bodies are solid: you cannot stand inside an enemy. Dodges and leaps do pass through."""
+        sp = self.player
+        if sp.dodge_timer > 0:
+            return
+        for e in self.enemies + ([self.boss] if self.boss else []):
+            if getattr(e, "wolf_state", "") == "dash" or getattr(e, "state", "") in ("charge", "jump_air"):
+                continue
+            dx, dy  = sp.x - e.x, sp.y - e.y
+            dist    = math.hypot(dx, dy)
+            overlap = sp.RADIUS + e.radius - 2 - dist
+            if overlap <= 0:
+                continue
+            nx, ny = (dx / dist, dy / dist) if dist > 0 else (-sp.fx, -sp.fy)
+            share  = 1.0 if e.radius > 16 else 0.5      # heavy enemies do not give way
+            sp._move(nx * overlap * share, ny * overlap * share, self.is_blocked)
+            e._move(-nx * overlap * (1 - share), -ny * overlap * (1 - share), self.is_blocked)
 
     def _update_boss(self, block):
         if not self.boss:
@@ -885,6 +910,7 @@ class BaseLevel(EquipMenu):
         if result:
             attack_type = result[0]
             if attack_type in ("melee", "charge"):
+                self.boss.hit_kind = attack_type
                 _, ax, ay, dmg = result
                 dist = math.hypot(sp.x - self.boss.x, sp.y - self.boss.y)
                 hit_range = (self.boss._atk["melee"]["reach"]
@@ -913,7 +939,7 @@ class BaseLevel(EquipMenu):
                                      (180, 160, 120), lifetime=25, radius=5, gravity=0.15))
                 if dist < land_r and sp.flinch_cooldown <= 0:
                     self._enemy_hits_player(self.boss, ax, ay, dmg, block,
-                                            is_arrow=False, knockback=KNOCKBACK * 2.5)
+                                            is_arrow=False, knockback=KNOCKBACK * 2.5, can_parry=False)
 
         if self.boss and self.boss.state == "stamp_active":
             sa = self.boss._atk["stamp"]
@@ -924,7 +950,7 @@ class BaseLevel(EquipMenu):
                 if dist < sa["max_radius"] and sp.flinch_cooldown <= 0:
                     dmg = sa["damage"] * self.boss.damage_mult
                     self._enemy_hits_player(self.boss, ring["x"], ring["y"], dmg,
-                                            block, is_arrow=False)
+                                            block, is_arrow=False, can_parry=False)
                     ring["hit_player"] = True
 
         if self.boss and self.boss.hp <= 0:
@@ -952,9 +978,7 @@ class BaseLevel(EquipMenu):
                     if result:
                         sound.play("shield_block")
                         self.particles.sword_sparks(sp.x, sp.y, arrow_source)
-                        leak = arrow.damage * BLOCK_DAMAGE_THROUGH
-                        if leak > 0 and sp.take_damage(leak, arrow.x, arrow.y):
-                            self._player_got_hit(leak)
+                        self._chip_damage(arrow.damage, arrow.x, arrow.y)
                     else:
                         if sp.take_damage(arrow.damage, arrow.x, arrow.y):
                             self._player_got_hit(arrow.damage)
@@ -967,15 +991,15 @@ class BaseLevel(EquipMenu):
                 self.arrows.remove(arrow)
 
     def _enemy_hits_player(self, enemy, from_x, from_y, damage, block,
-                           is_arrow=False, knockback=None):
+                           is_arrow=False, knockback=KNOCKBACK, can_parry=True):
         sp = self.player
-        if block and sp._can_block() and not sp.shield_broken:
+        # A quick tap is enough for a parry, you don't have to keep the button down
+        if (block or sp.parry_timer > 0) and sp._can_block() and not sp.shield_broken:
             player_facing = math.degrees(math.atan2(sp.fy, sp.fx))
             attack_angle  = math.degrees(math.atan2(from_y - sp.y, from_x - sp.x))
             angle_to_hit  = abs(angle_diff(player_facing, attack_angle))
             if angle_to_hit < 75:
-                is_boss = hasattr(enemy, 'bdef')
-                result = sp.handle_block(from_x, from_y, can_parry=not is_boss)
+                result = sp.handle_block(from_x, from_y, can_parry=can_parry)
                 if result == "parry":
                     self._on_parry(enemy)
                     return
@@ -983,18 +1007,22 @@ class BaseLevel(EquipMenu):
                     sound.play("shield_block")
                     self.particles.sword_sparks(sp.x, sp.y,
                         math.degrees(math.atan2(sp.y - from_y, sp.x - from_x)))
-                    leak = damage * BLOCK_DAMAGE_THROUGH
-                    if leak > 0 and sp.take_damage(leak, from_x, from_y):
-                        self._player_got_hit(leak)
+                    self._chip_damage(damage, from_x, from_y)
                     return
         if self.save.get("accessory") == "edrics_chain":
             damage = damage * 0.85
-        if knockback is not None:
-            knx, kny = normalize(sp.x - from_x, sp.y - from_y)
-            sp.flinch_dx = knx * knockback
-            sp.flinch_dy = kny * knockback
-        if sp.take_damage(damage, from_x, from_y):
+        if sp.take_damage(damage, from_x, from_y, knockback):
             self._player_got_hit(damage)
+
+    def _chip_damage(self, damage, from_x, from_y):
+        """What still gets through a block."""
+        sp   = self.player
+        leak = damage * sp.block_leak()
+        if leak > 0 and sp.take_damage(leak, from_x, from_y, blocked=True):
+            self.damage_numbers.add(sp.x, sp.y - 20, leak * armor_mod(self.save, "damage_taken"),
+                                    is_player_damage=True)
+            self.shake.start(4, 6)
+            self.freeze.start(2)
 
     def _player_got_hit(self, damage):
         sp = self.player
@@ -1008,26 +1036,20 @@ class BaseLevel(EquipMenu):
 
     def _on_parry(self, enemy):
         sp      = self.player
-        stats   = sp._block_stats()
-        stagger = stats[3] if stats else 60
+        stagger = sp._block_stats()[3]
+        nx, ny  = normalize(enemy.x - sp.x, enemy.y - sp.y)
+        broke   = enemy.parried(stagger, nx, ny)
 
-        knx, kny = normalize(enemy.x - sp.x, enemy.y - sp.y)
-        kb = KNOCKBACK * getattr(enemy, 'edef', {}).get("kb_mult", 1.0)
-        enemy.flinch_timer = stagger
-        enemy.flinch_dx    = knx * kb
-        enemy.flinch_dy    = kny * kb
-
-        if hasattr(enemy, 'wolf_state') and enemy.wolf_state in ("dash", "windup"):
-            enemy.wolf_state = "recovery"
-            enemy.wolf_timer = 40
-
-        angle = math.degrees(math.atan2(sp.y - enemy.y, sp.x - enemy.x))
+        angle = math.degrees(math.atan2(-ny, -nx))
         self.particles.sword_sparks(sp.x, sp.y, angle)
         self.particles.sword_sparks(sp.x, sp.y, angle + 30)
-        self.shake.start(5, 10)
-        self.freeze.start(6)
-        self._camera_punch(1.05)
-        sound.play("shield_block")
+        self.bursts.append(graphics.Burst(sp.x + nx * 22, sp.y + ny * 22, 70, (255, 250, 220)))
+        self.shake.start(6, 10)
+        self.freeze.start(8)
+        self._camera_punch(1.06)
+        sound.play("parry")
+        if broke:
+            self._stance_broken(enemy)
 
     def _check_room_clear(self):
         room = self.floor_graph[self.current_pos]
@@ -1178,6 +1200,7 @@ class BaseLevel(EquipMenu):
             draw()
         for arrow in self.arrows:
             arrow.draw(surface, cam_x, cam_y)
+        self.bursts = [b for b in self.bursts if b.draw(surface, cam_x, cam_y)]
 
         self._draw_decorations(surface, cam_x, cam_y)
         self._draw_light(surface, cam_x, cam_y)
@@ -1234,24 +1257,23 @@ class BaseLevel(EquipMenu):
                 self.screen.blit(kt, (sx + slot_w // 2 - kt.get_width() // 2, hb_y + 10))
                 self.screen.blit(ct, (sx + slot_w // 2 - ct.get_width() // 2, hb_y + 22))
 
-        step = sp.combo_step
+        # Combo dots, or how far a heavy attack is charged
         weapon = sp._weapon()
-        from weapons import combo_length as _cl
-        n_combo = _cl(weapon)
-        if step > 0 or sp.finisher_windup > 0:
-            dots = []
-            for i in range(1, n_combo + 1):
-                if i < step:
-                    dots.append("\u25cf")
-                elif i == step and sp.finisher_windup > 0:
-                    dots.append("\u25ce")
-                elif i == step:
-                    dots.append("\u25c9")
-                else:
-                    dots.append("\u25cb" if sp.combo_window > 0 else "\u00b7")
+        n      = combo_length(weapon)
+        step   = sp.windup_step if sp.finisher_windup > 0 else sp.combo_step
+        dots_y = SCREEN_H - (104 if self.boss else 38)
+        if sp.heavy_hold > 0:
+            part = min(1.0, sp.heavy_hold / weapon["heavy"]["charge_frames"])
+            pygame.draw.rect(self.screen, (46, 40, 30), (SCREEN_W // 2 - 50, dots_y + 8, 100, 6))
+            pygame.draw.rect(self.screen, (255, 236, 150) if part >= 1 else (214, 160, 70),
+                             (SCREEN_W // 2 - 50, dots_y + 8, int(100 * part), 6))
+        elif 0 < step <= n:
+            now  = "\u25ce" if sp.finisher_windup > 0 else "\u25c9"
+            todo = "\u25cb" if sp.combo_window > 0 else "\u00b7"
+            dots = ["\u25cf"] * (step - 1) + [now] + [todo] * (n - step)
             kl = (255, 220, 100) if sp.combo_window > 0 else (120, 100, 60)
             t  = self.font_m.render("  ".join(dots), True, kl)
-            self.screen.blit(t, (SCREEN_W // 2 - t.get_width() // 2, SCREEN_H - 38))
+            self.screen.blit(t, (SCREEN_W // 2 - t.get_width() // 2, dots_y))
 
         if self.god_mode:
             t = self.font_s.render("★ GOD MODE", True, (255, 215, 0))
@@ -1277,8 +1299,14 @@ class BaseLevel(EquipMenu):
             pygame.draw.rect(self.screen, (50, 20, 20), (bx, by, bw, 20))
             pygame.draw.rect(self.screen, kl_b,         (bx, by, int(bw * ratio), 20))
             pygame.draw.rect(self.screen, (200, 160, 120), (bx, by, bw, 20), 2)
+            stance = self.boss.stance
+            part   = (self.boss.state_timer / self.boss.bdef["broken_frames"] if self.boss.broken
+                      else stance.value / stance.max)
+            pygame.draw.rect(self.screen, (46, 40, 30), (bx, by + 23, bw, 6))
+            pygame.draw.rect(self.screen, (255, 226, 110) if self.boss.broken else (196, 172, 120),
+                             (bx, by + 23, int(bw * part), 6))
             bname = self.boss.bdef["name"]
-            label = f"\u2620  {bname}  \u2620"
+            label = bname
             t = self.font_s.render(label, True, (220, 180, 120))
             self.screen.blit(t, (SCREEN_W // 2 - t.get_width() // 2, by - 18))
 

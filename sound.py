@@ -142,6 +142,27 @@ def _gen_finisher_charge():
     noise = _noise(0.18, volume=0.12)
     return _mix(sweep, noise[:len(sweep)])
 
+def _gen_parry():
+    """Bright ringing clang: the best sound in the game should be a parry."""
+    ring = _mix(_sine(1480, 0.42, volume=0.34), _sine(2217, 0.34, volume=0.24), _sine(3120, 0.2, volume=0.14))
+    return _mix(ring, _noise(0.04, volume=0.5), _sweep(500, 200, 0.1, volume=0.35))
+
+def _gen_stance_break():
+    return _mix(_sweep(170, 38, 0.5, volume=0.8), _noise(0.22, volume=0.5), _sweep(1300, 300, 0.16, volume=0.3))
+
+def _gen_armor_clank():
+    return _mix(_sine(620, 0.09, volume=0.35), _sine(1710, 0.07, volume=0.25), _noise(0.03, volume=0.35))
+
+def _gen_heavy_swing():
+    return _mix(_sweep(330, 70, 0.3, volume=0.5), _noise(0.26, volume=0.32))
+
+def _gen_glint():
+    return _mix(_sine(2350, 0.14, volume=0.22), _sine(3520, 0.1, volume=0.12))
+
+def _gen_growl():
+    rumble = _mix(_sweep(120, 72, 0.4, volume=0.55), _sweep(171, 98, 0.4, volume=0.3), _noise(0.4, volume=0.1))
+    return [s * (0.6 + 0.4 * math.sin(i * 0.012)) for i, s in enumerate(rumble)]
+
 def _gen_footstep():
     noise = _noise(0.05, volume=0.12)
     thud  = _sine(120, 0.05, volume=0.1)
@@ -168,6 +189,12 @@ class SoundManager:
             "finisher_charge": _make_sound(_gen_finisher_charge()),
             "level_up":        _make_sound(_gen_level_up()),
             "footstep":        _make_sound(_gen_footstep()),
+            "parry":           _make_sound(_gen_parry()),
+            "stance_break":    _make_sound(_gen_stance_break()),
+            "armor_clank":     _make_sound(_gen_armor_clank()),
+            "heavy_swing":     _make_sound(_gen_heavy_swing()),
+            "glint":           _make_sound(_gen_glint()),
+            "growl":           _make_sound(_gen_growl()),
         }
         volumes = {
             "sword_swing_1":   0.55,
@@ -184,6 +211,12 @@ class SoundManager:
             "finisher_charge": 0.5,
             "level_up":        0.8,
             "footstep":        0.5,
+            "parry":           0.95,
+            "stance_break":    1.0,
+            "armor_clank":     0.6,
+            "heavy_swing":     0.7,
+            "glint":           0.45,
+            "growl":           0.7,
         }
         for name, vol in volumes.items():
             self.sounds[name].set_volume(vol)

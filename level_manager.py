@@ -19,8 +19,8 @@ FLOOR_DEFINITIONS = {
         "enemies": [
             [("wolf",   2, 1.0)],
             [("wolf",   3, 1.0)],
-            [("wolf",   1, 1.0), ("ranged", 2, 1.0)],
-            [("ranged", 2, 1.0)],
+            [("wolf",   1, 1.0), ("ranged", 1, 1.0)],
+            [("melee",  1, 1.0), ("ranged", 1, 1.0)],
             [("wolf",   1, 1.0)],
         ],
         "room_sizes": [("small", 0.7), ("medium", 0.3)],
@@ -31,8 +31,8 @@ FLOOR_DEFINITIONS = {
         "damage_mult": 1.1, "hp_mult": 1.2,
         "enemies": [
             [("wolf",   2, 1.2), ("ranged", 1, 1.0)],
-            [("wolf",   1, 1.2), ("ranged", 2, 1.0)],
-            [("ranged", 3, 1.2)],
+            [("melee",  2, 1.0), ("ranged", 1, 1.0)],
+            [("melee",  2, 1.2), ("wolf",   1, 1.2)],
             [("wolf",   3, 1.2)],
         ],
         "room_sizes": [("small", 0.4), ("medium", 0.6)],
@@ -43,8 +43,8 @@ FLOOR_DEFINITIONS = {
         "damage_mult": 1.2, "hp_mult": 1.5,
         "enemies": [
             [("wolf",   3, 1.5), ("ranged", 1, 1.2)],
-            [("wolf",   1, 1.5), ("ranged", 3, 1.2)],
-            [("ranged", 2, 1.5), ("wolf",   2, 1.5)],
+            [("melee",  2, 1.2), ("ranged", 2, 1.2)],
+            [("melee",  3, 1.5), ("wolf",   1, 1.5)],
             [("wolf",   4, 1.5)],
         ],
         "room_sizes": [("small", 0.1), ("medium", 0.5), ("large", 0.4)],
@@ -55,7 +55,7 @@ FLOOR_DEFINITIONS = {
         "damage_mult": 1.4, "hp_mult": 1.8,
         "enemies": [
             [("wolf",   2, 1.8), ("ranged", 2, 1.5)],
-            [("ranged", 4, 1.8)],
+            [("melee",  3, 1.8), ("ranged", 2, 1.5)],
             [("wolf",   3, 2.0), ("ranged", 1, 1.5)],
         ],
         "room_sizes": [("medium", 0.4), ("large", 0.6)],

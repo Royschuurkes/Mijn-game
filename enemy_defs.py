@@ -2,16 +2,20 @@
 # Single source of truth for all enemy stats and AI parameters.
 # Adding a new enemy = adding a new dict entry.
 # Tweaking an enemy = changing a number.
+# poise, stance and broken_frames (how long it stays open after breaking): see stance.py
 
 ENEMIES = {
     "wolf": {
         "name":        "Wolf",
-        "hp_mult":     0.8,
+        "hp_mult":     1.4,
+        "poise":       1,
+        "stance":      60,
+        "broken_frames": 100,
         "speed_mult":  1.1,
         "radius":      13,
         "aggro_range": 200,
-        "kb_mult":     0.4,
-        "exp":         15,       # knockback received multiplier
+        "kb_mult":     1.0,        # knockback received multiplier
+        "exp":         15,
         "ai":          "wolf",
 
         # Wolf AI parameters
@@ -25,7 +29,10 @@ ENEMIES = {
 
     "melee": {
         "name":        "Melee",
-        "hp_mult":     1.0,
+        "hp_mult":     1.2,
+        "poise":       1,
+        "stance":      60,
+        "broken_frames": 100,
         "speed_mult":  1.0,
         "radius":      14,
         "aggro_range": 260,
@@ -36,15 +43,20 @@ ENEMIES = {
         "ai":          "melee",
 
         # Melee AI parameters
-        "reach":           48,
-        "attack_cooldown": 90,
-        "windup_frames":   6,
+        "reach":           64,     # starts its attack from here
+        "hit_range":       68,     # the blade hits up to here
+        "attack_cooldown": 95,
+        "windup_frames":   28,
+        "lunge":           4.5,
         "anim_frames":     20,
     },
 
     "ranged": {
         "name":        "Ranged",
-        "hp_mult":     1.0,
+        "hp_mult":     0.7,
+        "poise":       1,
+        "stance":      40,
+        "broken_frames": 100,
         "speed_mult":  1.0,
         "radius":      14,
         "aggro_range": 260,
@@ -64,7 +76,11 @@ ENEMIES = {
 
     "iron_warden": {
         "name":        "The Iron Warden",
-        "hp_mult":     2.5,
+        "hp_mult":     3.5,
+        "poise":       3,
+        "stance":      120,
+        "broken_frames": 140,
+        "armored":     True,      # blades spark off his plate
         "speed_mult":  0.85,
         "radius":      18,
         "aggro_range": 280,
@@ -76,9 +92,12 @@ ENEMIES = {
         "ai":          "melee",
 
         # Melee AI parameters
-        "reach":           52,
-        "attack_cooldown": 80,
-        "windup_frames":   8,
+        "reach":           74,
+        "hit_range":       80,
+        "attack_cooldown": 85,
+        "windup_frames":   36,
+        "lunge":           5.5,
+        "damage_mult":     1.5,
         "anim_frames":     22,
     },
 }

@@ -12,6 +12,13 @@ BOSSES = {
         "radius":     38,
         "speed":      1.6,
         "exp":        150,
+
+        # Stance (see stance.py). Only swipes and the charge can be parried:
+        # those glint just before they hit. The slam and the jump must be dodged.
+        "stance":         300,
+        "broken_frames":  180,
+        "parry_stance":   {"melee": 75, "charge": 130},   # stance damage of a parry
+        "parry_stun":     {"melee": 55, "charge": 95},    # frames it reels after a parry
         "gold_range": (30, 60),
 
         # Phase 2

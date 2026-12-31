@@ -201,7 +201,8 @@ class EquipMenu:
             return [(d["effect"], C_GOOD), (d["drawback"], C_BAD), ("", C_DIM), (d["lore"], C_DIM)]
         if cat == "Weapon":
             lines = [f"Damage {d['damage']:.0f}, reach {d['reach']}, combo {combo_length(d)} hits",
-                     f"Stamina per hit {d['stamina_cost']}"]
+                     f"Stamina per hit {d['stamina_cost']}, stance damage {d['stance']}",
+                     f"Impact {('light', 'medium', 'heavy')[d['impact'] - 1]}" + (", two-handed" if d.get("two_handed") else "")]
             if d.get("can_block"):
                 lines.append(f"Block {d['block_stamina']:.0f} stamina, parry {d['parry_window']} frames")
             return [(line, C_TEXT) for line in lines]
